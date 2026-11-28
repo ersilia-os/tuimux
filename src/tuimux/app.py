@@ -118,6 +118,11 @@ class Tuimux(
         # host -> (monotonic_time, {name: "resumed"|"lost"}): transient verdicts
         # shown briefly after a machine reconnects, then aged out (RECONCILE_TTL).
         self._reconcile = {}
+        # host -> its CPU/RAM/GPU (capacity.parse), when each was last read, and
+        # the hosts being read right now
+        self._capacity = {}
+        self._last_capacity = {}
+        self._capacity_busy = set()
         self._table = None  # cached DataTable handle (avoids repeated DOM queries)
         # last paint, for cheap diffing: overall signature, per-row keys, cells
         self._last_sig = None

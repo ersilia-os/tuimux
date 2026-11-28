@@ -3,6 +3,7 @@
 import time
 from functools import partial
 
+from . import capacity
 from .fmt import (
     _folder,
     _title_parts,
@@ -285,12 +286,18 @@ class SessionsView:
         awake_c = (("☕ awake", ""),) if info["awake"] else ()
         if self._pending_for(host, login, None):
             awake_c = ((_PENDING_LABEL["awake"], "dim italic"),)
+        # how loaded the computer is, in header cells that are otherwise blank
+        load = {}
+        if machine["primary"] and not stale:
+            cpu, ram, gpu = capacity.cells(self._capacity.get(host))
+            load = {"folder": cpu, "tabs": ram, "open_in": gpu}
         rows = [
             _row(
                 machine,
                 name=hdr("checking", "dim") if stale else hdr("up", f"bold {accent}"),
                 status=(("checking…", "dim italic"),) if stale else (word,),
                 state=awake_c,
+                **load,
                 **ident,
             )
         ]

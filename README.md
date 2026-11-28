@@ -35,7 +35,7 @@ pip install git+https://github.com/ersilia-os/tuimux
 | `tuimux devices` | list every device in the tailnet |
 | `tuimux doctor` | check your setup |
 
-Open, rename, detach, close, and keep-awake all happen inside the dashboard. The footer lists the keys, and a live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it).
+Open, rename, detach, close, and keep-awake all happen inside the dashboard. The footer lists the keys, and a live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it). Each computer's row shows how loaded it is: cores and CPU load, RAM, and its GPU (`A100 · 80% · 12/40G`, or `4×A6000 · 2 free`), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
 
 ## Routines
 

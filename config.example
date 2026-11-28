@@ -96,6 +96,11 @@
 # Kept slow because on Ghostty each scan briefly stalls Ghostty's own drawing.
 # TUIMUX_WINDOWS_EVERY=15
 
+# How often (seconds) each computer's CPU, RAM and GPU figures (shown on its
+# header row) are re-read. Kept slower than TUIMUX_REFRESH because nvidia-smi
+# can take a second on a busy GPU box.
+# TUIMUX_CAPACITY_EVERY=15
+
 # How long the live pane preview capture (bottom panel) may run.
 # TUIMUX_PEEK_TIMEOUT=6
 

@@ -414,6 +414,33 @@ tmux list-clients -F "L|#{client_session}|#{client_termname}" 2>/dev/null
 done
 true'
 
+# Remote capacity read: how loaded a computer is, for its header row. Raw
+# records only (the dashboard formats them), Linux or macOS, always exits 0:
+#   CPU|<cores>|<1-minute load>          MEM|<used MiB>|<total MiB>
+#   GPU|<name>|<util %>|<used MiB>|<total MiB>   one per NVIDIA GPU
+#   CHIP|<cpu brand>                     macOS only (names the Apple GPU too)
+# Run on its own slower cadence (TUIMUX_CAPACITY_EVERY), not with the probe:
+# nvidia-smi can take a second.
+REMOTE_CAPACITY='if [ -r /proc/loadavg ]; then
+  read -r tuimux_load tuimux_rest < /proc/loadavg
+  echo "CPU|$(getconf _NPROCESSORS_ONLN 2>/dev/null)|$tuimux_load"
+  awk '\''/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 }
+    END { if (t) printf "MEM|%d|%d\n", (t - a) / 1024, t / 1024 }'\'' /proc/meminfo 2>/dev/null
+else
+  echo "CPU|$(sysctl -n hw.ncpu 2>/dev/null)|$(LC_ALL=C sysctl -n vm.loadavg 2>/dev/null | awk '\''{ print $2 }'\'')"
+  vm_stat 2>/dev/null | awk -v t="$(sysctl -n hw.memsize 2>/dev/null)" '\''
+    /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) ps = $i }
+    /^Pages active/ { a = $NF } /^Pages wired down/ { w = $NF }
+    /occupied by compressor/ { c = $NF }
+    END { if (t && ps) printf "MEM|%d|%d\n", (a + w + c) * ps / 1048576, t / 1048576 }'\''
+  echo "CHIP|$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+fi
+command -v nvidia-smi >/dev/null 2>&1 &&
+  nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total \
+    --format=csv,noheader,nounits 2>/dev/null |
+  awk -F", *" '\''{ print "GPU|" $1 "|" $2 "|" $3 "|" $4 }'\''
+true'
+
 # ----- machine-readable backend for the Textual UI ---------------------------
 # List (machine, login) rows, tab-separated:
 #   host \t islocal \t status \t lastseen \t kind \t owner \t mapping \t probe \t color \t login \t primary
@@ -572,6 +599,7 @@ remote_script() {
   local kind="${1:-}"; shift
   case "$kind" in
     probe)  printf '%s' "$REMOTE_PROBE" ;;
+    capacity) printf '%s' "$REMOTE_CAPACITY" ;;
     peek)   printf "tmux capture-pane -p -e -t '%s' 2>/dev/null" "${1:-}" ;;
     detach) printf "tmux detach-client -s '%s' 2>/dev/null" "${1:-}" ;;
     kill)   printf "tmux kill-session -t '%s' 2>/dev/null" "${1:-}" ;;

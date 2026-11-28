@@ -151,7 +151,7 @@ def _script(kind, *args):
     if key in _SCRIPTS:
         return _SCRIPTS[key]
     out = _run(["__remote", kind, *args], timeout=HOSTS_TIMEOUT).stdout
-    if kind in ("probe", "awake", "sshopts") and out:
+    if kind in ("probe", "capacity", "awake", "sshopts") and out:
         _SCRIPTS[key] = out
     return out
 
