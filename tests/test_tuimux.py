@@ -38,6 +38,9 @@ _MODULES = [m for n, m in sorted(sys.modules.items()) if n.startswith("tuimux.")
 _RT = tempfile.mkdtemp(prefix="tuimux-routines-test-")
 routines.REGISTRY = os.path.join(_RT, "routines.toml")
 routines.STATE = os.path.join(_RT, "routines.json")
+# Nor the real "tuimux opened this tab" marker, which the engine drops on every
+# spawn (even a dry one) and which would make your next terminal skip auto-tmux.
+os.environ["TUIMUX_SKIP_AUTOSTART"] = os.path.join(_RT, "skip-autostart")
 from tuimux.cli import tuimux_bin  # noqa: E402
 
 # Hermetic env: tuimux exports several TUIMUX_* vars into the shells it spawns (e.g.
