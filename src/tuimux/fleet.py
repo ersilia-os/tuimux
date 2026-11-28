@@ -4,6 +4,7 @@ import time
 
 from textual import work
 
+from . import capacity
 from .fmt import (
     _title_parts,
 )
@@ -113,8 +114,45 @@ class Fleet:
             self._last_probe[key] = now
             self._probing.add(key)
             self._probe_one(h, key)
+        self._refresh_capacity(hosts, now)
         if now - self._last_windows >= WINDOWS_EVERY:
             self._rescan_windows()  # where sessions are open (local, off-thread)
+
+    def _refresh_capacity(self, hosts, now):
+        # CPU, RAM and GPU for the header rows: one read per computer we reached,
+        # on its own slower cadence so the session probe stays as fast as it was.
+        for h in hosts:
+            host, login = h[0], (h[9] if len(h) > 9 else "")
+            if not (h[10] if len(h) > 10 else True):
+                continue  # an extra login on a host already read
+            info = self._results.get((host, login)) or {}
+            if not info.get("reachable"):
+                self._capacity.pop(host, None)  # gone: don't show old figures
+                continue
+            last = self._last_capacity.get(host)
+            if (
+                info.get("stale")
+                or host in self._capacity_busy
+                or (last is not None and now - last < capacity.CAPACITY_EVERY)
+            ):
+                continue
+            self._last_capacity[host] = now
+            self._capacity_busy.add(host)
+            self._capacity_one(host, login)
+
+    @work(thread=True, group="capacity")
+    def _capacity_one(self, host, login):
+        self.call_from_thread(self._got_capacity, host, capacity.fetch(host, login))
+
+    def _got_capacity(self, host, cap):
+        self._capacity_busy.discard(host)
+        if cap == self._capacity.get(host):
+            return
+        if cap is None:
+            del self._capacity[host]
+        else:
+            self._capacity[host] = cap
+        self._request_render()
 
     def _rescan_windows(self):
         self._last_windows = time.monotonic()

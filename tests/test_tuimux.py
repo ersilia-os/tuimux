@@ -21,6 +21,7 @@ os.environ["TUIMUX_CONFIG"] = os.devnull
 
 from tuimux import (  # noqa: E402
     app,
+    capacity,
     fmt,
     preview,
     routine_cells,
@@ -1867,6 +1868,7 @@ def test_kick_rechecks_failed_hosts_sparingly():
     a = app.Tuimux()
     probed = []
     a._probe_one = lambda h, key: probed.append(key)
+    a._capacity_one = lambda host, login: None
     a._render = lambda: None
     a._scan_windows = lambda: None
     host = (
@@ -2924,3 +2926,107 @@ def test_failed_unattended_run_is_kept_and_shown():
     assert "unattended" in card[0]
     assert card[1].startswith("failed (exit 1): couldn't reach the API")
     assert "routines/lit.log" in card[1]
+
+
+# ---- capacity: each computer's CPU, RAM and GPU on its header row ----------
+_LINUX_CAPACITY = """CPU|16|5.60
+MEM|41984|65536
+GPU|NVIDIA A100-SXM4-40GB|80|12288|40960
+"""
+
+
+def _header(rows, host):
+    return next(c for c, m in rows if m["host"] == host and m["session"] is None)
+
+
+def test_capacity_reads_linux_and_mac_records():
+    cap = capacity.parse(_LINUX_CAPACITY + "junk\nGPU|broken\n")
+    assert (cap["cores"], cap["load"], cap["mem_total"]) == (16, 5.6, 65536)
+    assert cap["gpus"] == [
+        {
+            "name": "NVIDIA A100-SXM4-40GB",
+            "util": 80.0,
+            "used": 12288.0,
+            "total": 40960.0,
+        }
+    ]
+    mac = capacity.parse("CPU|10|7,94\nMEM|10583|16384\nCHIP|Apple M2 Pro\n")
+    assert mac["load"] == 7.94 and mac["chip"] == "Apple M2 Pro" and not mac["gpus"]
+    assert capacity.parse("") is None and capacity.parse(None) is None
+
+
+def test_capacity_cells_say_how_loaded_a_computer_is():
+    text = lambda cap: [_cell_text(c) for c in capacity.cells(capacity.parse(cap))]  # noqa: E731
+    assert text(_LINUX_CAPACITY) == ["16c · 35%", "ram 41/64G", "A100 · 80% · 12/40G"]
+    assert text("CPU|10|7.94\nMEM|10583|16384\nCHIP|Apple M2 Pro\n") == [
+        "10c · 79%",
+        "ram 10/16G",
+        "M2 Pro",
+    ]
+    # an Intel Mac names no GPU; a Linux box without nvidia-smi has none either
+    assert text("CPU|8|1\nCHIP|Intel(R) Core(TM) i7\n") == ["8c · 12%", "", ""]
+    # several cards: how many, and how many nobody is using
+    many = "GPU|NVIDIA RTX A6000|0|300|49140\nGPU|NVIDIA RTX A6000|97|40000|49140\n"
+    assert text(many)[2] == "2×A6000 · 1 free"
+    assert text(many + "GPU|Tesla T4|0|0|15360\n")[2] == "3 gpus · 2 free"
+    # too wide for the cell: the memory part goes
+    assert (
+        text("GPU|NVIDIA GeForce RTX 3090 Ti|100|24000|24564\n")[2] == "3090 Ti · 100%"
+    )
+    assert capacity.cells(None) == ((), (), ())
+
+
+def test_capacity_turns_amber_when_nearly_full():
+    styles = lambda cap: [_cell_styles(c) for c in capacity.cells(capacity.parse(cap))]  # noqa: E731
+    calm = styles(_LINUX_CAPACITY)
+    assert all(theme.AMBER not in s for s in calm)
+    full = styles("CPU|16|15\nMEM|60000|65536\nGPU|NVIDIA A100|10|39000|40960\n")
+    assert all(theme.AMBER in s for s in full)
+    busy = "GPU|NVIDIA A100|50|9000|40960\nGPU|NVIDIA A100|0|9000|40960\n"
+    assert theme.AMBER in styles(busy)[2]  # no card is free
+
+
+def test_capacity_shows_on_a_reachable_header_only():
+    a = _app_with([_live("s")])
+    a._capacity = {"box": capacity.parse(_LINUX_CAPACITY)}
+    hdr = _header(a._view(), "box")
+    shown = [
+        _cell_text(hdr[theme._COLS.index(c)]) for c in ("folder", "tabs", "open_in")
+    ]
+    assert shown == ["16c · 35%", "ram 41/64G", "A100 · 80% · 12/40G"]
+    # remembered from the last launch and not re-probed yet: nothing to show
+    a._results[("box", "u")]["stale"] = True
+    assert _cell_text(_header(a._view(), "box")[_OPEN_IN]) == ""
+
+
+def test_capacity_is_read_on_its_own_slower_cadence():
+    a = _app_with([])
+    a._probe_one = lambda h, key: None
+    a._render = lambda: None
+    a._scan_windows = lambda: None
+    read = []
+    a._capacity_one = lambda host, login: read.append((host, login))
+    a._kick([_BOX])
+    a._probing.clear()
+    a._kick([_BOX])  # a read is in flight: not started twice
+    assert read == [("box", "u")]
+    asked = []
+    a._request_render = lambda: None
+    orig = capacity.host_read
+    capacity.host_read = lambda *x: asked.append(x) or _LINUX_CAPACITY
+    try:
+        a._got_capacity("box", capacity.fetch("box", "u"))
+    finally:
+        capacity.host_read = orig
+    assert asked == [("capacity", "box", "u")] and a._capacity["box"]["cores"] == 16
+    a._probing.clear()
+    a._kick([_BOX])  # landed, but CAPACITY_EVERY hasn't passed
+    assert read == [("box", "u")]
+    a._last_capacity["box"] -= capacity.CAPACITY_EVERY + 1
+    a._probing.clear()
+    a._kick([_BOX])
+    assert len(read) == 2
+    # the computer drops off: its old figures go with it
+    a._results[("box", "u")] = {"reachable": False, "busy": False}
+    a._kick([_BOX])
+    assert "box" not in a._capacity
