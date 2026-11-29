@@ -69,6 +69,9 @@ TUIMUX_SELF_TITLE="${TUIMUX_SELF_TITLE:-tuimux}"
 # `tuimux autostart` rc snippet knows THAT terminal was opened by tuimux (and
 # already has its own attach command coming) and skips auto-attaching it.
 TUIMUX_SKIP_AUTOSTART="${TUIMUX_SKIP_AUTOSTART:-$HOME/.cache/tuimux/skip-autostart}"
+# Ghostty on Linux opens a tab with a plain shell and takes no command, so the
+# attach command waits in this file for that shell's autostart block to run it.
+TUIMUX_NEXT_TAB="${TUIMUX_NEXT_TAB:-$HOME/.cache/tuimux/next-tab}"
 
 CONFIG_FILE="${TUIMUX_CONFIG:-$HOME/.config/tuimux/config}"
 # shellcheck disable=SC1090
@@ -823,7 +826,7 @@ do_spawn() {
 
 # Linux: launch a new terminal surface running <argv…> (the engine re-invocation).
 # $1 = "tab" or "window". GNOME Terminal and Ptyxis get real tabs (--tab) against
-# their running instance; Ghostty gets a window either way (see below); a
+# their running instance; Ghostty gets a tab when it can (see ghostty_linux_tab); a
 # TUIMUX_TERM_CMD template covers any other terminal; otherwise we fall back to
 # x-terminal-emulator/$TERMINAL (window only). The TUIMUX_SELF_HOST identity
 # hint rides along exactly as on macOS (here as a literal `env VAR=val` argv prefix,
@@ -847,6 +850,59 @@ ghostty_has_new_window() {
   ghostty +help 2>/dev/null | grep -q -- '+new-window'
 }
 
+# Ghostty on Linux, a new window. `+new-window -e` asks the running instance over
+# D-Bus, so the window appears at once; an older Ghostty starts a new process.
+# `+new-window` appends its own --working-directory=… after our arguments, so the
+# command goes through `sh -c`, where that stray word lands in $0.
+ghostty_linux_window() {
+  if [ -n "${TUIMUX_DRY_RUN:-}" ] || ghostty_has_new_window; then
+    do_spawn ghostty +new-window -e sh -c "$(build_exec_cmd "$@")"
+  else
+    do_spawn ghostty -e sh -c "$(build_exec_cmd "$@")"
+  fi
+}
+
+# Ghostty on Linux, a new tab. Each Ghostty window offers a `new-tab` action on
+# D-Bus, with three limits that decide when we can use it:
+#   • it takes no command — the tab starts a plain shell, so the attach command is
+#     left in TUIMUX_NEXT_TAB for the autostart block of that shell to run;
+#   • Ghostty doesn't say which window is the dashboard's, so we only go ahead
+#     when there is exactly one;
+#   • it does nothing while Ghostty isn't focused.
+# ghostty_tab_window prints the window to ask, or fails → the caller opens a window.
+ghostty_linux_windows() {
+  gdbus introspect --session --dest com.mitchellh.ghostty \
+    --object-path /com/mitchellh/ghostty/window 2>/dev/null \
+    | awk '$1 == "node" && $2 ~ /^[0-9]+$/ {print $2}'
+}
+
+ghostty_tab_window() {
+  have gdbus && autostart_has_tabs || return 1
+  local w; w="$(ghostty_linux_windows)"
+  case "$w" in ''|*[!0-9]*) return 1 ;; esac   # none, or more than one line
+  printf '%s' "$w"
+}
+
+# $1 = window, rest = the command. Runs in the background: it waits for the new
+# shell to pick the command up, and if none does (Ghostty wasn't focused, the rc
+# didn't run) it takes the file back — so it can't hijack the next terminal opened
+# by hand — and opens a window instead. A session always opens somewhere.
+ghostty_linux_tab() {
+  local win="$1" i=0; shift
+  mkdir -p "$(dirname "$TUIMUX_NEXT_TAB")" 2>/dev/null
+  ( umask 077; build_exec_cmd "$@" > "$TUIMUX_NEXT_TAB" ) 2>/dev/null \
+    || { ghostty_linux_window "$@"; return; }
+  gdbus call --session --dest com.mitchellh.ghostty \
+    --object-path "/com/mitchellh/ghostty/window/$win" \
+    --method org.gtk.Actions.Activate new-tab '[]' '{}' >/dev/null 2>&1
+  while [ -e "$TUIMUX_NEXT_TAB" ] && [ "$i" -lt "${TUIMUX_TAB_WAIT:-50}" ]; do
+    sleep 0.1; i=$((i + 1))
+  done
+  [ -e "$TUIMUX_NEXT_TAB" ] || return 0
+  rm -f "$TUIMUX_NEXT_TAB"
+  ghostty_linux_window "$@"
+}
+
 linux_spawn() {
   local mode="$1"; shift
   # env-hint as an argv prefix (empty if unset). The ${env[@]+…} guard keeps an
@@ -866,16 +922,15 @@ linux_spawn() {
       [ "$mode" = tab ] && flag=--tab
       do_spawn ptyxis "$flag" -- ${env[@]+"${env[@]}"} "$@" ;;
     ghostty)
-      # Ghostty on Linux can't be asked for a tab from outside (and Wayland blocks
-      # the keystroke trick used on macOS), so a "tab" is a window too.
-      # `+new-window -e` asks the running instance over D-Bus, so the window
-      # appears at once; an older Ghostty starts a new process instead.
-      # `+new-window` appends its own --working-directory=… after our arguments,
-      # so the command goes through `sh -c`, where that stray word lands in $0.
-      if [ -n "${TUIMUX_DRY_RUN:-}" ] || ghostty_has_new_window; then
-        do_spawn ghostty +new-window -e sh -c "$(build_exec_cmd "$@")"
+      local win
+      if [ "$mode" = tab ] && win="$(ghostty_tab_window)"; then
+        if [ -n "${TUIMUX_DRY_RUN:-}" ]; then
+          printf '[dry-run] ghostty new-tab in window %s: %s\n' "$win" "$(build_exec_cmd "$@")"
+        else
+          ( ghostty_linux_tab "$win" "$@" >/dev/null 2>&1 & )
+        fi
       else
-        do_spawn ghostty -e ${env[@]+"${env[@]}"} "$@"
+        ghostty_linux_window "$@"
       fi ;;
     custom)
       # TUIMUX_TERM_CMD is a template run via `sh -c`; {cmd} ← the engine command
@@ -1462,7 +1517,13 @@ cat <<SNIP
 if [ -z "\$TMUX" ] && [ -z "\$SSH_CONNECTION" ] && [ -z "\$TUIMUX_NO_AUTOTMUX" ] \\
    && command -v tmux >/dev/null 2>&1; then
   case \$- in *i*)
-    if [ -e "\$HOME/.cache/tuimux/skip-autostart" ]; then
+    if [ -s "\$HOME/.cache/tuimux/next-tab" ]; then
+      # a tab tuimux asked Ghostty for: run the attach command left for it
+      _tx_cmd="\$(command cat "\$HOME/.cache/tuimux/next-tab")"
+      command rm -f "\$HOME/.cache/tuimux/next-tab"
+      eval "\$_tx_cmd"
+      unset _tx_cmd
+    elif [ -e "\$HOME/.cache/tuimux/skip-autostart" ]; then
       command rm -f "\$HOME/.cache/tuimux/skip-autostart"   # this tab was opened by tuimux
     else
       _tx_name="\$('$self' __autoname 2>/dev/null || command tuimux __autoname 2>/dev/null)"
@@ -1479,6 +1540,12 @@ fi
 SNIP
 }
 
+# Whether the installed autostart block can hand a command to a new tab (blocks
+# written before that existed can't; `tuimux autostart on` rewrites them).
+autostart_has_tabs() {
+  grep -qF 'tuimux/next-tab' "${TUIMUX_RC:-$(default_rc)}" 2>/dev/null
+}
+
 # Machine-readable autostart state for the dashboard: prints "on" or "off".
 autostart_state() {
   local rc; rc="${TUIMUX_RC:-$(default_rc)}"
@@ -1493,6 +1560,11 @@ autostart() {
   case "$action" in
     on)
       have tmux || { err "tmux is not installed here."; exit 1; }
+      # A block from an older tuimux is replaced, so it gains what newer ones do.
+      if _block_present "$rc" '# >>> tuimux autostart >>>' && ! autostart_has_tabs; then
+        _block_remove "$rc" '# >>> tuimux autostart >>>' '# <<< tuimux autostart <<<' \
+          || { err "failed to update $rc"; exit 1; }
+      fi
       _block_present "$rc" '# >>> tuimux autostart >>>' \
         || { _block_append "$rc" autostart_snippet "$SELF" || { err "failed to write $rc"; exit 1; }; did=1; }
       # bash login shells (macOS) read .bash_profile/.profile, not .bashrc — make
@@ -1626,7 +1698,12 @@ doctor() {
     case "$lt" in
       gnome)   lt="GNOME Terminal (tabs + windows)"; have gnome-terminal || lt="$lt — NOT FOUND" ;;
       ptyxis)  lt="Ptyxis (tabs + windows)"; have ptyxis || lt="$lt — NOT FOUND" ;;
-      ghostty) lt="Ghostty (windows only)"; have ghostty || lt="$lt — NOT FOUND" ;;
+      ghostty)
+        lt="Ghostty (tabs with autostart and a single Ghostty window; else windows)"
+        if ! have ghostty; then lt="$lt — NOT FOUND"
+        elif [ "$(autostart_state)" = on ] && ! autostart_has_tabs; then
+          lt="$lt — run \"tuimux autostart on\" again to enable tabs"
+        fi ;;
       custom)  lt="custom: $TUIMUX_TERM_CMD" ;;
       generic) lt="${TERMINAL:-x-terminal-emulator} (windows)"; have "${TERMINAL:-x-terminal-emulator}" || lt="$lt — NOT FOUND" ;;
     esac

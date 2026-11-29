@@ -996,16 +996,113 @@ def test_linux_ptyxis_tab_and_window():
 
 
 def test_linux_ghostty_opens_a_window_for_tab_and_window():
-    # Ghostty on Linux can't be asked for a tab, so both modes open a window. The
-    # command is one `sh -c` word: Ghostty appends an argument of its own after it.
+    # Without the autostart hand-off a "tab" is a window too. The command is one
+    # `sh -c` word: Ghostty appends an argument of its own after it.
     for mode in ("tab", "window"):
         out = _engine_dry(
             ["__open", mode, "macmini", "mduran", "weird name", "attach"],
-            {"TUIMUX_TERM": "ghostty", "TUIMUX_SELF_HOST": "mybox"},
+            # no autostart block → no tab hand-off → never asks a real Ghostty
+            {
+                "TUIMUX_TERM": "ghostty",
+                "TUIMUX_SELF_HOST": "mybox",
+                "TUIMUX_RC": os.devnull,
+            },
         )
         assert out.startswith("[dry-run] ghostty +new-window -e sh -c exec\\ env\\ ")
         assert "TUIMUX_SELF_HOST=mybox" in out
         assert "__attach" in out and "weird" in out
+
+
+def _ghostty_tab(d, windows, block=True, wait="3", stubs=""):
+    """Run the Linux Ghostty tab path with a stubbed gdbus; returns (stdout, log)."""
+    rc, log = os.path.join(d, "rc"), os.path.join(d, "log")
+    with open(rc, "w") as f:
+        f.write('[ -s "$HOME/.cache/tuimux/next-tab" ]\n' if block else "# old block\n")
+    open(log, "w").close()
+    nodes = "".join(f"echo '    node {w} {{';" for w in windows)
+    out = _engine_func(
+        "linux_spawn tab bash x __attach h s attach; wait; sleep 0.6",
+        env={
+            "TUIMUX_TERM": "ghostty",
+            "TUIMUX_RC": rc,
+            "TUIMUX_NEXT_TAB": os.path.join(d, "next-tab"),
+            "TUIMUX_TAB_WAIT": wait,
+        },
+        stubs=(
+            f'gdbus(){{ case "$1" in introspect) {nodes} : ;; '
+            f'*) echo "ACTIVATE $*" >> {log} ;; esac; }}; '
+            f'do_spawn(){{ echo "WINDOW $*" >> {log}; }}; '
+            "ghostty_has_new_window(){ return 0; }; " + stubs
+        ),
+    )
+    return out, open(log).read()
+
+
+def test_linux_ghostty_tab_hands_the_command_to_the_new_shell():
+    # One window + a current autostart block: ask that window for a tab and leave
+    # the attach command for its shell. The stub "shell" consumes it at once.
+    with tempfile.TemporaryDirectory() as d:
+        took = os.path.join(d, "took")
+        consume = (
+            'gdbus(){ case "$1" in introspect) echo "    node 4 {" ;; '
+            f'*) mv "$TUIMUX_NEXT_TAB" {took} ;; esac; }}; '
+        )
+        _, log = _ghostty_tab(d, [4], stubs=consume)
+        assert open(took).read() == "exec bash x __attach h s attach"
+        assert "WINDOW" not in log  # the tab took it: no fallback window
+
+
+def test_linux_ghostty_tab_falls_back_to_a_window():
+    with tempfile.TemporaryDirectory() as d:
+        # nobody picks the command up (Ghostty not focused): take it back, open a
+        # window — and leave no file to hijack the next terminal opened by hand
+        _, log = _ghostty_tab(d, [4])
+        assert "ACTIVATE" in log and "/window/4" in log
+        assert "WINDOW ghostty +new-window -e sh -c" in log
+        assert not os.path.exists(os.path.join(d, "next-tab"))
+    for windows, block in (([4, 7], True), ([], True), ([4], False)):
+        # several windows (which one is ours?), none, or an old autostart block
+        with tempfile.TemporaryDirectory() as d:
+            _, log = _ghostty_tab(d, windows, block=block)
+            assert "ACTIVATE" not in log and "WINDOW ghostty" in log
+
+
+def test_autostart_block_runs_the_command_left_for_a_new_tab():
+    with tempfile.TemporaryDirectory() as home:
+        rc, ran = os.path.join(home, "rc"), os.path.join(home, "ran")
+        _autostart("on", rc)
+        os.makedirs(os.path.join(home, ".cache", "tuimux"))
+        nxt = os.path.join(home, ".cache", "tuimux", "next-tab")
+        with open(nxt, "w") as f:
+            f.write(f"echo attached > {ran}")
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("TMUX", "SSH_CONNECTION")
+        }
+        subprocess.run(
+            ["bash", "--norc", "-i", "-c", f". {rc}"],
+            env={**env, "HOME": home},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+        assert open(ran).read().strip() == "attached"
+        assert not os.path.exists(nxt)  # one-shot
+
+
+def test_autostart_on_replaces_a_block_from_an_older_tuimux():
+    with tempfile.TemporaryDirectory() as d:
+        rc = os.path.join(d, "rc")
+        with open(rc, "w") as f:
+            f.write(
+                "export FOO=1\n# >>> tuimux autostart >>>\nold stuff\n"
+                "# <<< tuimux autostart <<<\nexport BAR=2\n"
+            )
+        _autostart("on", rc)
+        body = open(rc).read()
+        assert "old stuff" not in body and "tuimux/next-tab" in body
+        assert "export FOO=1" in body and "export BAR=2" in body
+        assert body.count("# >>> tuimux autostart >>>") == 1
+        _autostart("on", rc)  # now current: left alone
+        assert open(rc).read() == body
 
 
 def _fake_proc(root, tree):
