@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.2 — 2026-11-29
+
+- **Sessions open in the right terminal on Linux.** tuimux finds the terminal the dashboard runs in from the process tree, not from environment variables, which are stale inside tmux. On Ubuntu with Ghostty it used to open sessions in another terminal, or nothing at all. (#35)
+- **Ghostty on Linux.** Sessions open in a Ghostty window. "Open new tab" opens a real tab when autostart is on and a single Ghostty window is open; otherwise a window. Run `tuimux autostart on` once on each machine to enable tabs: it now replaces a block written by an older tuimux. (#35)
+- **Ptyxis**, Ubuntu's default terminal, is supported with tabs and windows. (#35)
+- A terminal that can't be opened is reported in the dashboard, not ignored. (#35)
+- On Linux, opening a session no longer makes the next terminal you open by hand skip autostart. (#35)
+
 ## v0.5.1 — 2026-11-29
 
 - The sessions table rebuilds about four times faster on a large fleet: the OPEN IN lookup is indexed once per window scan instead of once per session.
