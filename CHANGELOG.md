@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.1 — 2026-11-29
 
 - The sessions table rebuilds about four times faster on a large fleet: the OPEN IN lookup is indexed once per window scan instead of once per session.
 
