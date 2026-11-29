@@ -870,8 +870,10 @@ linux_spawn() {
       # the keystroke trick used on macOS), so a "tab" is a window too.
       # `+new-window -e` asks the running instance over D-Bus, so the window
       # appears at once; an older Ghostty starts a new process instead.
+      # `+new-window` appends its own --working-directory=… after our arguments,
+      # so the command goes through `sh -c`, where that stray word lands in $0.
       if [ -n "${TUIMUX_DRY_RUN:-}" ] || ghostty_has_new_window; then
-        do_spawn ghostty +new-window -e ${env[@]+"${env[@]}"} "$@"
+        do_spawn ghostty +new-window -e sh -c "$(build_exec_cmd "$@")"
       else
         do_spawn ghostty -e ${env[@]+"${env[@]}"} "$@"
       fi ;;

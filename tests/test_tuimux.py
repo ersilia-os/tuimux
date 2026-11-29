@@ -996,16 +996,16 @@ def test_linux_ptyxis_tab_and_window():
 
 
 def test_linux_ghostty_opens_a_window_for_tab_and_window():
-    # Ghostty on Linux can't be asked for a tab, so both modes open a window.
+    # Ghostty on Linux can't be asked for a tab, so both modes open a window. The
+    # command is one `sh -c` word: Ghostty appends an argument of its own after it.
     for mode in ("tab", "window"):
         out = _engine_dry(
             ["__open", mode, "macmini", "mduran", "weird name", "attach"],
             {"TUIMUX_TERM": "ghostty", "TUIMUX_SELF_HOST": "mybox"},
         )
-        assert out.startswith(
-            "[dry-run] ghostty +new-window -e env TUIMUX_SELF_HOST=mybox bash"
-        )
-        assert "weird\\ name attach" in out
+        assert out.startswith("[dry-run] ghostty +new-window -e sh -c exec\\ env\\ ")
+        assert "TUIMUX_SELF_HOST=mybox" in out
+        assert "__attach" in out and "weird" in out
 
 
 def _fake_proc(root, tree):
