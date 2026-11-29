@@ -160,8 +160,11 @@ def _pool():
     global _POOL
     with _POOL_LOCK:
         if _POOL is None:
-            opts = _script("sshopts").split()
-            _POOL = remote.ShellPool(lambda h, lg: remote.ssh_argv(h, lg, opts))
+            # per host: the options also say how to reach a host whose name
+            # doesn't resolve (see the engine's ssh_host_opts)
+            _POOL = remote.ShellPool(
+                lambda h, lg: remote.ssh_argv(h, lg, _script("sshopts", h).split())
+            )
             atexit.register(_POOL.close_all)
         return _POOL
 
@@ -175,6 +178,7 @@ def _persistent(host):
 
 def _shell(host, login, kind, *args, timeout):
     """Run the engine's `kind` script on a remote host's persistent shell."""
+    _script("sshopts", host)  # cached here, so the pool's lock isn't held for it
     return _pool().get(host, login).run(_script(kind, *args), timeout)
 
 
