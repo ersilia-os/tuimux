@@ -402,10 +402,11 @@ def dump_registry(routines):
     blocks = []
     for r in routines:
         lines = ["[[routine]]"]
-        for k in FIELDS[:5]:
-            lines.append(f"{k} = {_toml_str(r.get(k, ''))}")
-        for k in ("enabled", "ask_done"):
-            lines.append(f"{k} = {'true' if r.get(k, True) else 'false'}")
+        lines += [f"{k} = {_toml_str(r.get(k, ''))}" for k in FIELDS[:5]]
+        lines += [
+            f"{k} = {'true' if r.get(k, True) else 'false'}"
+            for k in ("enabled", "ask_done")
+        ]
         lines.append(f"mode = {_toml_str(r.get('mode') or MODES[0])}")
         lines.append(f"allow = {_toml_str(r.get('allow', ''))}")
         lines.append(f"prompt = {_toml_multiline(r.get('prompt', ''))}")

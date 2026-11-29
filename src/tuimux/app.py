@@ -155,6 +155,7 @@ class Tuimux(
         # terminal layout: [(win_index, tab_title)] and the window holding us
         self._windows = []
         self._self_win = None
+        self._win_index = None  # (windows, self_win, name → labels); see _window_index
         self._last_input = 0.0  # monotonic time of the last keypress (idle debounce)
         self._last_refresh = 0.0  # monotonic time of the last actual refresh
         self._last_windows = 0.0  # monotonic time of the last window/tab scan
@@ -201,11 +202,15 @@ class Tuimux(
         """Hide the session keys while the routines panel has focus."""
         # While the routines panel has focus, the session keys don't apply (and
         # drop out of the footer) — its own n/e/x/space take over.
-        if action in _SESSION_ACTIONS and self.focused is not None:
-            if self.focused is self._rtable:
-                return False
+        focused = self.focused
+        if (
+            action in _SESSION_ACTIONS
+            and focused is not None
+            and focused is self._rtable
+        ):
+            return False
         if action == "filter_clear":  # escape only means something with a filter
-            return bool(self._filter) or self.focused is not self._table
+            return bool(self._filter) or focused is not self._table
         return True
 
     def on_descendant_focus(self, event):

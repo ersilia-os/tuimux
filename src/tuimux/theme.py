@@ -51,13 +51,14 @@ SESSION_COLUMNS = (
     ("user", "SSH USER", 14),
     ("capacity", "CPU · RAM · GPU", 34),
 )
+# column key → width
+SESSION_WIDTHS = {key: width for key, _, width in SESSION_COLUMNS}
 
 
 def _span_width(keys):
     """The width of a column that spans these sessions columns exactly (each
     DataTable cell has 1 column of padding on both sides)."""
-    widths = dict((k, w) for k, _, w in SESSION_COLUMNS)
-    return sum(widths[k] for k in keys) + 2 * (len(keys) - 1)
+    return sum(SESSION_WIDTHS[k] for k in keys) + 2 * (len(keys) - 1)
 
 
 # The routines table's columns, each spanning whole sessions columns, so every

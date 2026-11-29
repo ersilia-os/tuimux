@@ -1,14 +1,14 @@
 """How big and how loaded each computer is: the CPU · RAM · GPU column."""
 
 from .hosts import _setting, host_read
-from .theme import AMBER, SESSION_COLUMNS
+from .theme import AMBER, SESSION_WIDTHS
 
 # How often (seconds) to re-read a computer's CPU, RAM and GPU. Slower than the
 # session probe on purpose: nvidia-smi can take a second on a busy GPU box.
 CAPACITY_EVERY = float(_setting("TUIMUX_CAPACITY_EVERY", "15"))
 _FULL = 0.9  # at or above this share, a figure turns amber
 _FREE = 0.05  # a GPU under this utilisation and memory share counts as free
-_WIDTH = dict((k, w) for k, _, w in SESSION_COLUMNS)["capacity"]
+_WIDTH = SESSION_WIDTHS["capacity"]
 _SEP = (" · ", "dim")
 # words of an nvidia-smi name that say nothing about which card it is
 _GPU_NOISE = {"NVIDIA", "GeForce", "Tesla", "Quadro", "RTX", "GTX"}
