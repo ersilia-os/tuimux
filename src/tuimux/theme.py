@@ -174,7 +174,13 @@ APP_CSS = """
        no hover band. Focus shows on the panel's frame instead (focus-within),
        and only the focused table shows its cursor — a soft band that leaves
        the row's own colours alone (cursor_foreground_priority="renderable"). */
-    DataTable { height: 1fr; background: transparent; }
+    /* A table wider than its panel still scrolls sideways (trackpad, or
+       shift + wheel), but draws no horizontal bar: it cost a row and looked
+       heavy. The vertical bar stays, one cell wide, only when rows overflow. */
+    DataTable {
+        height: 1fr; background: transparent;
+        scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1;
+    }
     DataTable:focus { background-tint: $foreground 0%; }
     DataTable > .datatable--header,
     DataTable:focus > .datatable--header {
