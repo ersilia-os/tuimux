@@ -879,8 +879,8 @@ def test_session_rows_are_plain_and_only_the_machine_is_coloured():
     assert _cell_styles(cells_for("run1")[0]) == ""
     header = rows[0][0]
     assert "#abcdef" in _cell_styles(header[0]) and _cell_styles(header[1]) == "dim"
-    # folder (col 4) is dim metadata now, not a fixed cyan
-    assert _cell_styles(cells_for("att")[4]) == "dim"
+    # folder is dim metadata now, not a fixed cyan
+    assert _cell_styles(cells_for("att")[theme._COLS.index("folder")]) == "dim"
 
 
 def test_waiting_agent_is_amber_working_is_not():
@@ -2958,48 +2958,71 @@ def test_capacity_reads_linux_and_mac_records():
     assert capacity.parse("") is None and capacity.parse(None) is None
 
 
-def test_capacity_cells_say_how_loaded_a_computer_is():
-    text = lambda cap: [_cell_text(c) for c in capacity.cells(capacity.parse(cap))]  # noqa: E731
-    assert text(_LINUX_CAPACITY) == ["16c · 35%", "ram 41/64G", "A100 · 80% · 12/40G"]
-    assert text("CPU|10|7.94\nMEM|10583|16384\nCHIP|Apple M2 Pro\n") == [
-        "10c · 79%",
-        "ram 10/16G",
-        "M2 Pro",
-    ]
+def _capacity_text(records):
+    return _cell_text(capacity.cell(capacity.parse(records)))
+
+
+def test_capacity_cell_says_how_big_and_how_busy_a_computer_is():
+    assert _capacity_text(_LINUX_CAPACITY) == "16c 35% · 64G 64% · A100 80%"
+    mac = "CPU|10|7.94\nMEM|10583|16384\nCHIP|Apple M2 Pro\n"
+    assert _capacity_text(mac) == "10c 79% · 16G 65% · M2 Pro"
     # an Intel Mac names no GPU; a Linux box without nvidia-smi has none either
-    assert text("CPU|8|1\nCHIP|Intel(R) Core(TM) i7\n") == ["8c · 12%", "", ""]
+    assert _capacity_text("CPU|8|1\nCHIP|Intel(R) Core(TM) i7\n") == "8c 12%"
+    # a card whose memory is taken is busy, even while it computes nothing
+    assert _capacity_text("GPU|Tesla T4|0|14000|15360\n") == "T4 91%"
     # several cards: how many, and how many nobody is using
     many = "GPU|NVIDIA RTX A6000|0|300|49140\nGPU|NVIDIA RTX A6000|97|40000|49140\n"
-    assert text(many)[2] == "2×A6000 · 1 free"
-    assert text(many + "GPU|Tesla T4|0|0|15360\n")[2] == "3 gpus · 2 free"
-    # too wide for the cell: the memory part goes
-    assert (
-        text("GPU|NVIDIA GeForce RTX 3090 Ti|100|24000|24564\n")[2] == "3090 Ti · 100%"
-    )
-    assert capacity.cells(None) == ((), (), ())
+    assert _capacity_text(many) == "2×A6000 1 free"
+    assert _capacity_text(many + "GPU|Tesla T4|0|0|15360\n") == "3 gpus 2 free"
+    assert capacity.cell(None) == ()
 
 
-def test_capacity_turns_amber_when_nearly_full():
-    styles = lambda cap: [_cell_styles(c) for c in capacity.cells(capacity.parse(cap))]  # noqa: E731
-    calm = styles(_LINUX_CAPACITY)
-    assert all(theme.AMBER not in s for s in calm)
-    full = styles("CPU|16|15\nMEM|60000|65536\nGPU|NVIDIA A100|10|39000|40960\n")
-    assert all(theme.AMBER in s for s in full)
+def test_capacity_cell_drops_the_gpu_model_to_fit_its_column():
+    width = dict((k, w) for k, _, w in theme.SESSION_COLUMNS)["capacity"]
+    big = "CPU|128|128\nMEM|500000|524288\n"
+    cards = "GPU|NVIDIA RTX A6000|0|0|49140\n" * 8
+    assert _capacity_text(big + cards) == "128c 100% · 512G 95% · 8/8 free"
+    one = "GPU|NVIDIA GeForce RTX 3090 Ti|100|24000|24564\n"
+    assert _capacity_text(big + one) == "128c 100% · 512G 95% · gpu 100%"
+    # the usual cases keep it
+    usual = "CPU|64|59\nMEM|31000|524288\n" + cards[: len(cards) // 2]
+    assert _capacity_text(usual) == "64c 92% · 512G 6% · 4×A6000 4 free"
+    assert len(_capacity_text(usual)) <= width
+
+
+def test_capacity_parts_turn_amber_one_by_one():
+    amber = lambda records: [  # noqa: E731
+        text
+        for text, style in capacity.cell(capacity.parse(records))
+        if theme.AMBER in style
+    ]
+    assert amber(_LINUX_CAPACITY) == []
+    full_ram = "CPU|16|2\nMEM|60000|65536\nGPU|NVIDIA A100|10|9000|40960\n"
+    assert amber(full_ram) == ["64G 92%"]
+    assert amber("CPU|16|15\nGPU|NVIDIA A100|10|39000|40960\n") == [
+        "16c 94%",
+        "A100 95%",
+    ]
     busy = "GPU|NVIDIA A100|50|9000|40960\nGPU|NVIDIA A100|0|9000|40960\n"
-    assert theme.AMBER in styles(busy)[2]  # no card is free
+    assert amber(busy) == ["2×A100 0 free"]  # no card is free
 
 
-def test_capacity_shows_on_a_reachable_header_only():
+def test_capacity_has_its_own_column_on_a_reachable_header():
     a = _app_with([_live("s")])
     a._capacity = {"box": capacity.parse(_LINUX_CAPACITY)}
+    col = theme._COLS.index("capacity")
     hdr = _header(a._view(), "box")
-    shown = [
-        _cell_text(hdr[theme._COLS.index(c)]) for c in ("folder", "tabs", "open_in")
-    ]
-    assert shown == ["16c · 35%", "ram 41/64G", "A100 · 80% · 12/40G"]
+    assert _cell_text(hdr[col]) == "16c 35% · 64G 64% · A100 80%"
+    # the columns named for something else stay blank on the header
+    assert [_cell_text(hdr[theme._COLS.index(c)]) for c in ("folder", "tabs")] == [
+        ""
+    ] * 2
+    assert _cell_text(hdr[_OPEN_IN]) == ""
+    # a session row says nothing about the computer
+    assert _cell_text(_row_named(a._view(), "s")[col]) == ""
     # remembered from the last launch and not re-probed yet: nothing to show
     a._results[("box", "u")]["stale"] = True
-    assert _cell_text(_header(a._view(), "box")[_OPEN_IN]) == ""
+    assert _cell_text(_header(a._view(), "box")[col]) == ""
 
 
 def test_capacity_is_read_on_its_own_slower_cadence():

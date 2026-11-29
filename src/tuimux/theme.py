@@ -37,9 +37,8 @@ THEME = Theme(
 #   TABS    "N  <active-cmd>"
 #   OPEN IN longest is "lost — not restored" (19)
 #   OWNER   "miquel@" / "tag:dev"        SSH USER  "mduranfrigola"
-# On a reachable machine's header row FOLDER, TABS and OPEN IN are otherwise
-# blank, so they carry its CPU, RAM and GPU (capacity.py):
-#   "16c · 35%"   "ram 41/64G"   "A100 · 80% · 12/40G"
+#   CPU · RAM · GPU  machine header rows only: how big and how busy each is,
+#           "64c 92% · 512G 6% · 4×A6000 2 free" (capacity.py)
 SESSION_COLUMNS = (
     ("name", "NAME", 26),
     ("status", "STATUS", 9),
@@ -50,6 +49,7 @@ SESSION_COLUMNS = (
     ("open", "OPEN IN", 20),
     ("owner", "OWNER", 10),
     ("user", "SSH USER", 14),
+    ("capacity", "CPU · RAM · GPU", 34),
 )
 
 
@@ -67,7 +67,7 @@ ROUTINE_COLUMNS = (
     ("schedule", "SCHEDULE", ("status", "state")),
     ("status", "THIS RUN", ("uptime", "folder")),
     ("next", "NEXT", ("tabs", "open")),
-    ("mode", "MODE", ("owner", "user")),
+    ("mode", "MODE", ("owner", "user", "capacity")),
 )
 
 
@@ -139,6 +139,7 @@ _COLS = (
     "open_in",
     "owner",
     "user",
+    "capacity",
 )
 
 

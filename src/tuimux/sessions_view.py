@@ -286,18 +286,17 @@ class SessionsView:
         awake_c = (("☕ awake", ""),) if info["awake"] else ()
         if self._pending_for(host, login, None):
             awake_c = ((_PENDING_LABEL["awake"], "dim italic"),)
-        # how loaded the computer is, in header cells that are otherwise blank
-        load = {}
+        # how big and how loaded the computer is (once per machine, when known)
+        load = ()
         if machine["primary"] and not stale:
-            cpu, ram, gpu = capacity.cells(self._capacity.get(host))
-            load = {"folder": cpu, "tabs": ram, "open_in": gpu}
+            load = capacity.cell(self._capacity.get(host))
         rows = [
             _row(
                 machine,
                 name=hdr("checking", "dim") if stale else hdr("up", f"bold {accent}"),
                 status=(("checking…", "dim italic"),) if stale else (word,),
                 state=awake_c,
-                **load,
+                capacity=load,
                 **ident,
             )
         ]
