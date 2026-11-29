@@ -1,4 +1,4 @@
-"""How loaded each computer is: CPU, RAM and GPU for the machine header rows."""
+"""How big and how loaded each computer is: the CPU · RAM · GPU column."""
 
 from .hosts import _setting, host_read
 from .theme import AMBER, SESSION_COLUMNS
@@ -8,7 +8,8 @@ from .theme import AMBER, SESSION_COLUMNS
 CAPACITY_EVERY = float(_setting("TUIMUX_CAPACITY_EVERY", "15"))
 _FULL = 0.9  # at or above this share, a figure turns amber
 _FREE = 0.05  # a GPU under this utilisation and memory share counts as free
-_WIDTH = dict((k, w) for k, _, w in SESSION_COLUMNS)
+_WIDTH = dict((k, w) for k, _, w in SESSION_COLUMNS)["capacity"]
+_SEP = (" · ", "dim")
 # words of an nvidia-smi name that say nothing about which card it is
 _GPU_NOISE = {"NVIDIA", "GeForce", "Tesla", "Quadro", "RTX", "GTX"}
 _GPU_SUFFIX = {"Ti", "SUPER"}
@@ -95,21 +96,21 @@ def _gb(mib):
     return round(mib / 1024)
 
 
-def _cpu_cell(cap):
+def _cpu_part(cap):
     if not cap["cores"]:
-        return ()
+        return None
     busy = cap["load"] / cap["cores"]  # load average: can pass 100%
-    return ((f"{cap['cores']}c · {round(busy * 100)}%", _style(busy >= _FULL)),)
+    return (f"{cap['cores']}c {round(busy * 100)}%", _style(busy >= _FULL))
 
 
-def _ram_cell(cap):
+def _ram_part(cap):
     used, total = cap["mem_used"], cap["mem_total"]
     if not total:
-        return ()
-    text = f"{_gb(used)}/{_gb(total)}G"
-    if len(text) + 4 <= _WIDTH["tabs"]:
-        text = "ram " + text
-    return ((text, _style(used / total >= _FULL)),)
+        return None
+    return (
+        f"{_gb(total)}G {round(used / total * 100)}%",
+        _style(used / total >= _FULL),
+    )
 
 
 def _gpu_model(name):
@@ -121,32 +122,34 @@ def _gpu_model(name):
     return model
 
 
-def _gpu_cell(cap):
+def _gpu_part(cap, short=False):
+    """The GPU part; `short` leaves the model out, for a cell that's too full."""
     gpus = cap["gpus"]
     if not gpus:
         # Apple Silicon: the chip is the GPU; its live use needs sudo to read
         chip = cap["chip"]
-        return ((chip[6:], "dim"),) if chip.startswith("Apple ") else ()
-    share = [
-        (g["util"] / 100, g["used"] / g["total"] if g["total"] else 0.0) for g in gpus
+        return (chip[6:], "dim") if chip.startswith("Apple ") else None
+    # a card is as busy as the fuller of its compute and its memory: one whose
+    # memory is taken has no room, even while it computes nothing
+    busy = [
+        max(g["util"] / 100, g["used"] / g["total"] if g["total"] else 0.0)
+        for g in gpus
     ]
     models = {_gpu_model(g["name"]) for g in gpus}
     if len(gpus) > 1:
-        free = sum(1 for u, m in share if u < _FREE and m < _FREE)
+        free = sum(1 for b in busy if b < _FREE)
+        if short:
+            return (f"{free}/{len(gpus)} free", _style(free == 0))
         what = (
             f"{len(gpus)}×{models.pop()}" if len(models) == 1 else f"{len(gpus)} gpus"
         )
-        return ((f"{what} · {free} free", _style(free == 0)),)
-    g, (util, mem) = gpus[0], share[0]
-    text = f"{models.pop()} · {round(g['util'])}%"
-    full = f"{text} · {_gb(g['used'])}/{_gb(g['total'])}G"
-    if len(full) <= _WIDTH["open"]:
-        text = full
-    return ((text, _style(util >= _FULL or mem >= _FULL)),)
+        return (f"{what} {free} free", _style(free == 0))
+    name = "gpu" if short else models.pop()
+    return (f"{name} {round(busy[0] * 100)}%", _style(busy[0] >= _FULL))
 
 
-def cells(cap):
-    """The header-row cells for one computer's capacity.
+def cell(cap):
+    """The CPU · RAM · GPU cell for one computer's header row.
 
     Parameters
     ----------
@@ -156,9 +159,19 @@ def cells(cap):
     Returns
     -------
     tuple
-        Three cells (tuples of ``(text, style)`` segments): CPU, RAM and GPU.
-        A figure that isn't known gives an empty cell.
+        ``(text, style)`` segments: how big and how busy each of the three is
+        ("16c 35% · 64G 64% · A100 80%"), each amber when nearly full. A figure
+        that isn't known is left out; empty when none is.
     """
     if not cap:
-        return (), (), ()
-    return _cpu_cell(cap), _ram_cell(cap), _gpu_cell(cap)
+        return ()
+    for short in (False, True):
+        parts = [
+            p for p in (_cpu_part(cap), _ram_part(cap), _gpu_part(cap, short)) if p
+        ]
+        if sum(len(t) for t, _ in parts) + len(_SEP[0]) * (len(parts) - 1) <= _WIDTH:
+            break
+    out = []
+    for part in parts:
+        out += [_SEP, part] if out else [part]
+    return tuple(out)
