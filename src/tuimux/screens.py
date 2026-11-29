@@ -186,6 +186,7 @@ class SessionTable(DataTable):
     BINDINGS = [
         Binding("enter", "select_cursor", "open tab", key_display="enter"),
         Binding("right", "app.menu", "menu", show=False),  # app.* → App.action_menu
+        Binding("escape", "app.filter_clear", "clear filter", show=False),
     ]
 
 
