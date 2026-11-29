@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-11-29
 
 - **Routines**: Claude prompts on a schedule, each on a fixed computer, run from the dashboard (`v` shows them). Grouped by computer; THIS RUN says whether the current period's run happened.
 - **Unattended routines** (`mode = "unattended"`) run `claude -p` with an `allow` list of tools, close themselves, and show `done` or `failed`. A MODE column shows which kind each routine is.
 - THIS RUN says what to do and since when (`answer it · since Mon`, `read it`, `done Mon ✓`, `scheduled`); amber means it waits on you, red that something broke, and only a question blinks.
-- `space` on a routine opens its menu, as on a session, instead of pausing it; a paused routine says so even while a run is open (`answer it · paused`, `done Mon ✓ · paused`).
+- `space` on a routine opens its menu, as on a session, instead of pausing it. A routine you switch off there reads `off`, even while a run is open (`answer it · off`, `done Mon ✓ · off`).
+- **A `CPU · RAM · GPU` column** says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free`), amber from 90%. It is re-read every `TUIMUX_CAPACITY_EVERY` seconds (default 15); GPU figures need `nvidia-smi`, and a Mac shows only its chip.
 - The routine form is tidier: flat one-line fields, aligned hints, styled key hints.
 - A calmer graphite look, with the sessions and routines columns aligned.
 - More responsive over high-latency tailnets.
