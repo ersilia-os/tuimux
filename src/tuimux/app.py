@@ -15,7 +15,7 @@ from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
 from textual.widgets import (
     DataTable,
@@ -57,6 +57,10 @@ from .screens import (
 from .session_actions import (
     SessionActions,
 )
+from .session_filter import (
+    FilterInput,
+    SessionFilter,
+)
 from .sessions_view import (
     SessionsView,
 )
@@ -70,24 +74,43 @@ from .theme import (
 )
 
 # Session-table actions, hidden from the footer while the routines panel has focus.
-_SESSION_ACTIONS = {"menu", "window", "rename", "detach", "close", "awake", "login"}
+_SESSION_ACTIONS = {
+    "menu",
+    "window",
+    "rename",
+    "detach",
+    "close",
+    "awake",
+    "login",
+    "filter",
+    "next_waiting",
+}
 
 
 class Tuimux(
-    Fleet, Preview, SessionsView, SessionActions, RoutinesPanel, RoutineActions, App
+    Fleet,
+    Preview,
+    SessionsView,
+    SessionActions,
+    SessionFilter,
+    RoutinesPanel,
+    RoutineActions,
+    App,
 ):
     """The tuimux dashboard: sessions across the tailnet, and your routines."""
 
     COMMAND_PALETTE_BINDING = "p"  # open the command palette with p (not ctrl+p)
     CSS = APP_CSS
 
-    # Footer order: enter (shown by SessionTable) space w n d x v o u c r a q
+    # Footer order: enter (shown by SessionTable) space w n d x / j v o u c r a q
     BINDINGS = [
         Binding("space", "menu", "menu"),
         Binding("w", "window", "new window"),
         Binding("n", "rename", "rename"),
         Binding("d", "detach", "detach"),
         Binding("x", "close", "close"),
+        Binding("slash", "filter", "filter", key_display="/"),
+        Binding("j", "next_waiting", "next waiting"),
         Binding("v", "panel", "panel"),
         Binding("o", "orgview", "org fleet"),
         Binding("u", "login", "set login"),
@@ -164,6 +187,8 @@ class Tuimux(
         # "mine" = your own machines + hosts you've mapped; "org" = whole tailnet
         # fleet (every owner). o toggles it; session-only, not persisted.
         self._scope = "mine"
+        # the `/` filter on the sessions table, lower-cased ("" = show everything)
+        self._filter = ""
         # frame counter for the animated "running…" ellipsis (ticked by a timer)
         self._tick = 0
 
@@ -179,6 +204,8 @@ class Tuimux(
         if action in _SESSION_ACTIONS and self.focused is not None:
             if self.focused is self._rtable:
                 return False
+        if action == "filter_clear":  # escape only means something with a filter
+            return bool(self._filter) or self.focused is not self._table
         return True
 
     def on_descendant_focus(self, event):
@@ -242,6 +269,9 @@ class Tuimux(
                 zebra_stripes=False,
                 cursor_foreground_priority="renderable",
             )
+            with Horizontal(id="filter-bar"):  # hidden until `/`
+                yield Static("/ ", id="filter-slash")
+                yield FilterInput(id="filter")
         # the bottom panel: one of these is shown at a time (v cycles; see PANELS)
         yield Static(id="preview")
         with Vertical(id="routines-wrap") as w:

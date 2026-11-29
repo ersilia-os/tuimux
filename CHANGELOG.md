@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Filter and jump.** `/` opens a filter bar under the sessions table: rows narrow as you type (machine, session, folder, state; several words must all match). `enter` keeps the filter, `escape` clears it. `j` jumps to the next session waiting on you.
+
 ## v0.4.1 — 2026-11-29
 
 - The tables no longer draw a horizontal scroll bar. They still scroll sideways (trackpad, or shift + wheel). The vertical bar is one cell wide instead of two. (#29)

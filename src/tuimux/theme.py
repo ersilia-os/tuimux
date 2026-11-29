@@ -190,6 +190,14 @@ APP_CSS = """
     DataTable > .datatable--cursor { background: transparent; text-style: none; }
     DataTable:focus > .datatable--cursor { background: $primary 18%; text-style: none; }
     DataTable > .datatable--hover { background: transparent; }
+    /* The `/` filter: one flat line under the sessions table, shown only while
+       you type in it or a filter is set. */
+    #filter-bar { height: 1; display: none; }
+    #filter-bar.-on { display: block; }
+    #filter-slash { width: 2; color: $primary; text-style: bold; }
+    #filter, #filter:focus {
+        width: 1fr; height: 1; border: none; padding: 0; background: transparent;
+    }
     #routine-detail {
         height: 4; padding: 1 1 0 1; color: $text-muted;  /* rule, gap, 2 lines */
         border-top: solid $foreground 8%;

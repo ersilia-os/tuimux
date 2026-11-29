@@ -3056,3 +3056,53 @@ def test_capacity_is_read_on_its_own_slower_cadence():
     a._results[("box", "u")] = {"reachable": False, "busy": False}
     a._kick([_BOX])
     assert "box" not in a._capacity
+
+
+def _filtered(query):
+    """The NAME cells of a two-machine fleet, narrowed by the `/` filter."""
+    base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
+    hosts = [
+        ("alpha", True, "online", "", "compute"),
+        ("beta", False, "online", "", "compute"),
+    ]
+    results = {
+        "alpha": {**base, "sessions": [_session("docs"), _session("fix-bug")]},
+        "beta": {**base, "sessions": [_session("fix-ci", dir="~/hub")]},
+    }
+    a = app.Tuimux()
+    a._hosts = hosts
+    a._results = _rekey(hosts, results)
+    a._filter = query
+    return [_cell_text(cells[0]).strip().lstrip("● ") for cells, _ in a._view()]
+
+
+def test_filter_narrows_sessions_and_keeps_their_machine():
+    everything = ["alpha", "docs", "fix-bug", "＋ new session"]
+    everything += ["beta", "fix-ci", "＋ new session"]
+    assert _filtered("") == everything
+    # a session match keeps its machine's header, and nothing else of it
+    assert _filtered("docs") == ["alpha", "docs"]
+    assert _filtered("fix") == ["alpha", "fix-bug", "beta", "fix-ci"]
+    # a machine match keeps all its rows
+    assert _filtered("beta") == ["beta", "fix-ci", "＋ new session"]
+    # words may be split between the machine and the session; folders count
+    assert _filtered("alpha fix") == ["alpha", "fix-bug"]
+    assert _filtered("hub") == ["beta", "fix-ci"]
+    assert _filtered("nothing-here") == []
+
+
+def test_next_waiting_wraps_and_reports_none():
+    from tuimux.session_filter import next_waiting
+
+    metas = [
+        {"state": None},
+        {"state": "waiting"},
+        {"state": "running"},
+        {"state": "waiting"},
+    ]
+    assert next_waiting(metas, 0) == 1
+    assert next_waiting(metas, 1) == 3
+    assert next_waiting(metas, 3) == 1  # wraps
+    assert next_waiting([{"state": "waiting"}], 0) == 0
+    assert next_waiting([{"state": "idle"}], 0) is None
+    assert next_waiting([], 0) is None

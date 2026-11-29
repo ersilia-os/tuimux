@@ -13,6 +13,7 @@ from .hosts import (
     PROBE_TIMEOUT,
     RECONCILE_TTL,
 )
+from .session_filter import filter_group
 from .theme import (
     _PENDING_LABEL,
     _STATE_STYLE,
@@ -159,11 +160,12 @@ class SessionsView:
         top, bottom = [], []
         # Your tailnet owner, from the local row — decides what counts as "yours".
         my_owner = next((h[5] for h in self._hosts if h[1] and len(h) > 5), "")
+        terms = self._filter.split()  # the `/` filter narrows each machine
         for h in self._hosts:
             placed = self._host_rows(h, my_owner)
             if placed is not None:
                 shown, rows = placed
-                (top if shown else bottom).extend(rows)
+                (top if shown else bottom).extend(filter_group(rows, terms))
         # usable machines on top; a thin line; then the rest (your own not-usable
         # devices always, plus — under "o" — everyone else's). The line only shows
         # when there's content on BOTH sides.
@@ -360,6 +362,7 @@ class SessionsView:
                 "session": s["name"],
                 "action": "attach",
                 "open": bool(locs),
+                "state": s["state"],  # for the jump to what waits on you
             },
             name=name_c,
             state=state_c,
