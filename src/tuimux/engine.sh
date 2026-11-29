@@ -115,18 +115,57 @@ os_kind() {
   esac
 }
 
-# Which Linux terminal to launch — gnome (GNOME Terminal / VTE family), custom
-# (TUIMUX_TERM_CMD template), or generic (x-terminal-emulator/$TERMINAL). TUIMUX_TERM
-# forces it; otherwise sniff the VTE env and fall back to what's on PATH.
+# Which Linux terminal to launch — ghostty, ptyxis (Ubuntu's default terminal),
+# gnome (GNOME Terminal), custom (TUIMUX_TERM_CMD template) or generic
+# (x-terminal-emulator/$TERMINAL). TUIMUX_TERM forces it; otherwise we look at the
+# terminal we are actually running in, and fall back to what's on PATH. A detected
+# terminal whose binary is missing is skipped, so we never launch nothing.
 linux_term() {
   [ -n "${TUIMUX_TERM_CMD:-}" ] && { echo custom; return; }
   case "${TUIMUX_TERM:-}" in
-    gnome|custom|generic) echo "$TUIMUX_TERM"; return ;;
+    ghostty|Ghostty) echo ghostty; return ;;
+    ptyxis|gnome|custom|generic) echo "$TUIMUX_TERM"; return ;;
   esac
-  if [ -n "${GNOME_TERMINAL_SCREEN:-}${VTE_VERSION:-}" ] || have gnome-terminal; then
-    echo gnome
-  else
-    echo generic
+  local t; t="$(linux_term_detect)"
+  case "$t" in
+    ghostty) have ghostty        && { echo ghostty; return; } ;;
+    ptyxis)  have ptyxis         && { echo ptyxis;  return; } ;;
+    gnome)   have gnome-terminal && { echo gnome;   return; } ;;
+  esac
+  if have gnome-terminal; then echo gnome
+  elif have ptyxis; then echo ptyxis
+  else echo generic
+  fi
+}
+
+# The terminal emulator this process runs in, by walking up the process tree —
+# prints ghostty, ptyxis, gnome or nothing. Environment variables can't be trusted
+# for this: inside tmux they are those of whichever terminal first started the tmux
+# server (a stale VTE_VERSION made every Ghostty look like GNOME Terminal). So in
+# tmux we start the walk from the attached client, which lives in the real terminal.
+# TUIMUX_PROC points the walk at another tree (the tests use a fake one).
+linux_term_detect() {
+  local proc="${TUIMUX_PROC:-/proc}" pid="$$" comm hops=0
+  if [ -n "${TMUX:-}" ] && have tmux; then
+    pid="$(tmux display-message -p '#{client_pid}' 2>/dev/null)"
+    case "$pid" in ''|*[!0-9]*) pid="$$" ;; esac
+  fi
+  while [ "${pid:-0}" -gt 1 ] && [ "$hops" -lt 20 ]; do
+    comm="$(cat "$proc/$pid/comm" 2>/dev/null)" || break
+    case "$comm" in
+      ghostty*)        echo ghostty; return ;;
+      ptyxis*)         echo ptyxis;  return ;;
+      gnome-terminal*) echo gnome;   return ;;
+    esac
+    pid="$(awk '$1 == "PPid:" {print $2; exit}' "$proc/$pid/status" 2>/dev/null)"
+    hops=$((hops + 1))
+  done
+  # Not found in the tree (no /proc, or an unknown terminal): take the environment
+  # as a hint, but only outside tmux, where it is this terminal's own.
+  [ -n "${TMUX:-}" ] && return 0
+  case "${TERM_PROGRAM:-}" in ghostty|Ghostty) echo ghostty; return ;; esac
+  if [ -n "${GHOSTTY_RESOURCES_DIR:-}" ]; then echo ghostty
+  elif [ -n "${GNOME_TERMINAL_SCREEN:-}" ]; then echo gnome
   fi
 }
 
@@ -771,19 +810,22 @@ build_exec_cmd() {
 
 # Launch a spawned surface's argv. With TUIMUX_DRY_RUN set we just print the exact
 # command (shell-quoted) and succeed — used to verify the Linux launchers without a
-# GUI. Otherwise run it detached so the dashboard never blocks waiting on it.
+# GUI. Otherwise run it detached so the dashboard never blocks waiting on it. A
+# missing launcher is an error we report, never a silent no-op.
 do_spawn() {
   if [ -n "${TUIMUX_DRY_RUN:-}" ]; then
     local q a; for a in "$@"; do printf -v q '%s %q' "${q:-}" "$a"; done
     printf '[dry-run]%s\n' "$q"; return 0
   fi
+  have "$1" || { err "can't open a terminal: '$1' is not installed (set TUIMUX_TERM or TUIMUX_TERM_CMD)"; return 1; }
   ( "$@" >/dev/null 2>&1 & )
 }
 
 # Linux: launch a new terminal surface running <argv…> (the engine re-invocation).
-# $1 = "tab" or "window". GNOME Terminal gets real tabs (--tab) against its running
-# server; a TUIMUX_TERM_CMD template covers any other terminal; otherwise we fall
-# back to x-terminal-emulator/$TERMINAL (window only). The TUIMUX_SELF_HOST identity
+# $1 = "tab" or "window". GNOME Terminal and Ptyxis get real tabs (--tab) against
+# their running instance; Ghostty gets a window either way (see below); a
+# TUIMUX_TERM_CMD template covers any other terminal; otherwise we fall back to
+# x-terminal-emulator/$TERMINAL (window only). The TUIMUX_SELF_HOST identity
 # hint rides along exactly as on macOS (here as a literal `env VAR=val` argv prefix,
 # since VTE runs the argv directly — no shell to interpret it).
 # X11: raise the dashboard's own window so a following `gnome-terminal --tab` (which
@@ -800,6 +842,11 @@ linux_raise_self() {
   have wmctrl && wmctrl -a "$TUIMUX_SELF_TITLE" 2>/dev/null
 }
 
+# Ghostty 1.2+ has `+new-window`, which asks the running instance for a window.
+ghostty_has_new_window() {
+  ghostty +help 2>/dev/null | grep -q -- '+new-window'
+}
+
 linux_spawn() {
   local mode="$1"; shift
   # env-hint as an argv prefix (empty if unset). The ${env[@]+…} guard keeps an
@@ -812,6 +859,22 @@ linux_spawn() {
       # A new tab must land in the dashboard's window; bring it forward first.
       [ "$mode" = tab ] && { flag=--tab; linux_raise_self; }
       do_spawn gnome-terminal "$flag" -- ${env[@]+"${env[@]}"} "$@" ;;
+    ptyxis)
+      # --tab opens in Ptyxis's active window: the dashboard's, since the key was
+      # just pressed there.
+      local flag=--new-window
+      [ "$mode" = tab ] && flag=--tab
+      do_spawn ptyxis "$flag" -- ${env[@]+"${env[@]}"} "$@" ;;
+    ghostty)
+      # Ghostty on Linux can't be asked for a tab from outside (and Wayland blocks
+      # the keystroke trick used on macOS), so a "tab" is a window too.
+      # `+new-window -e` asks the running instance over D-Bus, so the window
+      # appears at once; an older Ghostty starts a new process instead.
+      if [ -n "${TUIMUX_DRY_RUN:-}" ] || ghostty_has_new_window; then
+        do_spawn ghostty +new-window -e ${env[@]+"${env[@]}"} "$@"
+      else
+        do_spawn ghostty -e ${env[@]+"${env[@]}"} "$@"
+      fi ;;
     custom)
       # TUIMUX_TERM_CMD is a template run via `sh -c`; {cmd} ← the engine command
       # as a single shell-quoted token, so the author wraps it for their terminal,
@@ -919,11 +982,13 @@ OSA
 # Spawn dispatcher: mode is "tab" or "window"; the rest is the command + its args.
 term_spawn() {
   local mode="$1"; shift
+  # Linux launchers run the attach command directly, with no interactive shell
+  # in between — so there is no rc snippet to hold back, and no marker to leave.
+  if [ "$(os_kind)" = linux ]; then linux_spawn "$mode" "$@"; return; fi
   # This surface is ours and carries its own attach command, so tell the
   # `tuimux autostart` rc snippet to leave the new shell alone (it consumes the
   # marker and skips auto-attaching). Harmless when autostart is off.
   mkdir -p "$(dirname "$TUIMUX_SKIP_AUTOSTART")" 2>/dev/null && : > "$TUIMUX_SKIP_AUTOSTART" 2>/dev/null || true
-  if [ "$(os_kind)" = linux ]; then linux_spawn "$mode" "$@"; return; fi
   case "$(term_kind)" in
     ghostty) case "$mode" in window) ghostty_spawn n "$@" ;; *) ghostty_spawn t "$@" ;; esac ;;
     *)       terminal_spawn "$mode" "$@" ;;
@@ -1557,7 +1622,9 @@ doctor() {
     local lt ld jump
     lt="$(linux_term)"; ld="$(linux_display)"
     case "$lt" in
-      gnome)   lt="GNOME Terminal (tabs + windows)" ;;
+      gnome)   lt="GNOME Terminal (tabs + windows)"; have gnome-terminal || lt="$lt — NOT FOUND" ;;
+      ptyxis)  lt="Ptyxis (tabs + windows)"; have ptyxis || lt="$lt — NOT FOUND" ;;
+      ghostty) lt="Ghostty (windows only)"; have ghostty || lt="$lt — NOT FOUND" ;;
       custom)  lt="custom: $TUIMUX_TERM_CMD" ;;
       generic) lt="${TERMINAL:-x-terminal-emulator} (windows)"; have "${TERMINAL:-x-terminal-emulator}" || lt="$lt — NOT FOUND" ;;
     esac

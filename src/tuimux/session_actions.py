@@ -1,5 +1,6 @@
 """What you can do to sessions and machines: open, detach, close, rename."""
 
+import re
 import subprocess
 import time
 
@@ -18,6 +19,10 @@ from .screens import (
     Confirm,
     Menu,
 )
+
+# Opening a surface drives a GUI (AppleScript on macOS), which can take seconds.
+SPAWN_TIMEOUT = 30
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _session_options(meta):
@@ -60,8 +65,25 @@ class SessionActions:
             return self.row_meta[t.cursor_row]
         return None
 
+    @work(thread=True)
     def _spawn(self, args):
-        subprocess.Popen(["bash", ENGINE, *args], env=_ENV)
+        # Off the UI thread, and with stderr kept: a terminal that can't be
+        # opened must say so here, not scribble on the screen or fail unseen.
+        try:
+            r = subprocess.run(
+                ["bash", ENGINE, *args],
+                env=_ENV,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=SPAWN_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return
+        if r.returncode and r.stderr.strip():
+            msg = _ANSI.sub("", r.stderr).strip().splitlines()[-1]
+            self.call_from_thread(self.notify, msg, severity="error", timeout=10)
 
     def _act(self, kind, host, login, *args):
         # Show the action on its row at once ("closing…", the new name, …); the

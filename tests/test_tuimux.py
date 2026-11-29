@@ -435,6 +435,13 @@ def test_autoname_prints_a_two_word_name():
 
 def test_term_spawn_drops_skip_autostart_marker():
     # tuimux's own spawns mark the new tab so the rc snippet skips auto-attaching it.
+    # Only on macOS: a Linux launcher runs the attach command with no shell in
+    # between, so a marker there would make the user's next terminal skip autostart.
+    for platform, marked in (("darwin", True), ("linux", False)):
+        _term_spawn_marker_case(platform, marked)
+
+
+def _term_spawn_marker_case(platform, marked):
     with tempfile.TemporaryDirectory() as d:
         mark = os.path.join(d, "skip")
         subprocess.run(
@@ -445,10 +452,10 @@ def test_term_spawn_drops_skip_autostart_marker():
                 "linux_spawn(){ :; }; ghostty_spawn(){ :; }; terminal_spawn(){ :; }; "
                 "term_spawn tab bash x __attach h s attach",
             ],
-            env={**os.environ, "TUIMUX_SKIP_AUTOSTART": mark},
+            env={**os.environ, "TUIMUX_SKIP_AUTOSTART": mark, "TUIMUX_OS": platform},
             stdin=subprocess.DEVNULL,
         )
-        assert os.path.exists(mark)
+        assert os.path.exists(mark) is marked
 
 
 # ---- probe parsing -----------------------------------------------------------
@@ -977,6 +984,86 @@ def test_linux_gnome_window_carries_identity_and_quotes_spaces():
     )
     assert "gnome-terminal --window -- env TUIMUX_SELF_HOST=mybox bash" in out
     assert "weird\\ name attach" in out  # the spaced session name stays one token
+
+
+def test_linux_ptyxis_tab_and_window():
+    args = ["macmini", "mduran", "main", "attach"]
+    tab = _engine_dry(["__open", "tab", *args], {"TUIMUX_TERM": "ptyxis"})
+    win = _engine_dry(["__open", "window", *args], {"TUIMUX_TERM": "ptyxis"})
+    tail = f"-- bash {hostmod.ENGINE} __attach macmini mduran main attach"
+    assert tab.strip() == f"[dry-run] ptyxis --tab {tail}"
+    assert win.strip() == f"[dry-run] ptyxis --new-window {tail}"
+
+
+def test_linux_ghostty_opens_a_window_for_tab_and_window():
+    # Ghostty on Linux can't be asked for a tab, so both modes open a window.
+    for mode in ("tab", "window"):
+        out = _engine_dry(
+            ["__open", mode, "macmini", "mduran", "weird name", "attach"],
+            {"TUIMUX_TERM": "ghostty", "TUIMUX_SELF_HOST": "mybox"},
+        )
+        assert out.startswith(
+            "[dry-run] ghostty +new-window -e env TUIMUX_SELF_HOST=mybox bash"
+        )
+        assert "weird\\ name attach" in out
+
+
+def _fake_proc(root, tree):
+    """Write a /proc look-alike: ``{pid: (comm, ppid)}``."""
+    for pid, (comm, ppid) in tree.items():
+        os.makedirs(os.path.join(root, str(pid)))
+        with open(os.path.join(root, str(pid), "comm"), "w") as f:
+            f.write(comm + "\n")
+        with open(os.path.join(root, str(pid), "status"), "w") as f:
+            f.write(f"Name:\t{comm}\nPPid:\t{ppid}\n")
+
+
+def test_linux_terminal_is_found_from_the_tmux_client_not_the_environment():
+    # Inside tmux the environment is the one of whichever terminal started the
+    # server: a stale VTE_VERSION must not make a Ghostty look like GNOME Terminal.
+    with tempfile.TemporaryDirectory() as d:
+        _fake_proc(
+            d, {700: ("tmux: client", 600), 600: ("bash", 500), 500: ("ghostty", 1)}
+        )
+        out = _engine_func(
+            "linux_term_detect",
+            env={"TUIMUX_PROC": d, "TMUX": "/tmp/x,1,0", "VTE_VERSION": "8400"},
+            stubs="tmux(){ echo 700; }; ",
+        )
+        assert out.strip() == "ghostty"
+        _fake_proc(d, {900: ("tmux: client", 800), 800: ("ptyxis-agent", 1)})
+        out = _engine_func(
+            "linux_term_detect",
+            env={"TUIMUX_PROC": d, "TMUX": "/tmp/x,1,0", "TERM_PROGRAM": "ghostty"},
+            stubs="tmux(){ echo 900; }; ",
+        )
+        assert out.strip() == "ptyxis"
+
+
+def test_linux_missing_terminal_is_an_error_not_silence():
+    r = subprocess.run(
+        [
+            "bash",
+            hostmod.ENGINE,
+            "__open",
+            "tab",
+            "macmini",
+            "mduran",
+            "main",
+            "attach",
+        ],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "TUIMUX_OS": "linux",
+            "TUIMUX_TERM": "generic",
+            "TERMINAL": "no-such-terminal-xyz",
+        },
+        stdin=subprocess.DEVNULL,
+    )
+    assert r.returncode != 0
+    assert "no-such-terminal-xyz" in r.stderr
 
 
 def test_linux_custom_template_wraps_via_sh():

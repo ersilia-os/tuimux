@@ -13,7 +13,7 @@ it helps others too.
 
 ## Requirements
 
-- `tmux` (required — tuimux is a front-end for it), plus `ssh`, `tailscale`, and a terminal.
+- `tmux` (required — tuimux is a front-end for it), plus `ssh`, `tailscale`, and a terminal. Sessions open in the terminal the dashboard runs in: Ghostty or Terminal.app on macOS; Ghostty (windows only), Ptyxis or GNOME Terminal on Linux; any other through `TUIMUX_TERM_CMD`.
 - Python ≥ 3.11.
 
 ## Install
