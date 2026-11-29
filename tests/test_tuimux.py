@@ -2025,6 +2025,32 @@ def test_remote_prints_scripts_without_running_them():
     assert script("bogus").returncode != 0
 
 
+def test_unresolvable_host_is_reached_by_its_tailscale_ip():
+    # MagicDNS off/broken: the name fails, so ssh is pointed at the address
+    # tailscale reports, with known_hosts still keyed by the name.
+    broken = "host_resolves(){ return 1; }; "
+    opts = _engine_eval(broken + "ssh_host_opts herbert").split()
+    assert opts == ["-o", "HostName=100.0.0.2", "-o", "HostKeyAlias=herbert"]
+    assert _engine_eval(broken + "ssh_host_opts not-in-tailnet") == ""
+    full = _engine_eval(broken + "remote_script sshopts herbert").split()
+    assert "BatchMode=yes" in full and "HostName=100.0.0.2" in full
+    # a name that resolves is left alone
+    fine = "host_resolves(){ return 0; }; "
+    assert _engine_eval(fine + "ssh_host_opts herbert") == ""
+
+
+def test_each_persistent_shell_gets_its_hosts_ssh_options():
+    orig_pool, orig_script = hostmod._POOL, hostmod._script
+    hostmod._POOL = None
+    hostmod._script = lambda kind, *a: f"-o Kind={kind} -o For={a[0]}"
+    try:
+        argv = hostmod._pool().get("box", "u").argv
+        assert "For=box" in argv and argv[-2:] == ["u@box", "sh"]
+    finally:
+        hostmod._pool().close_all()
+        hostmod._POOL, hostmod._script = orig_pool, orig_script
+
+
 @contextlib.contextmanager
 def fake_shell(result, me="me"):
     """Route remote calls to a canned shell result, as if hosts != `me`."""

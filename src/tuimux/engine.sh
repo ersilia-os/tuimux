@@ -314,12 +314,55 @@ mapping_for() {
   done
 }
 
+# True when ssh can turn a host's name into an address. Asks ssh for the target it
+# would really use, so a HostName in ~/.ssh/config counts, and leaves ProxyJump /
+# ProxyCommand hosts alone (their name is resolved elsewhere). The lookup is capped
+# at 2s: a resolver that hangs counts as "does not resolve".
+host_resolves() {
+  local target
+  have python3 || return 0
+  target="$(ssh -G "$1" 2>/dev/null | awk '
+    $1=="hostname" { h=$2 }
+    ($1=="proxyjump" || $1=="proxycommand") && $2!="none" { proxied=1 }
+    END { print (proxied ? "" : h) }')"
+  [ -n "$target" ] || return 0
+  python3 -c '
+import os, socket, sys, threading
+def look():
+    try:
+        socket.getaddrinfo(sys.argv[1], None)
+    except OSError:
+        os._exit(1)
+    os._exit(0)
+threading.Thread(target=look, daemon=True).start()
+threading.Event().wait(2)
+os._exit(1)' "$target" 2>/dev/null
+}
+
+# Extra ssh options, one per line, that reach a host by its Tailscale IP when its
+# name doesn't resolve (MagicDNS off or broken) — tailscale already told us the
+# address. HostKeyAlias keeps known_hosts keyed by the name. Empty when the name
+# resolves or the host isn't in the tailnet, so working setups are untouched.
+ssh_host_opts() {
+  local host="$1" ip
+  [ -n "$host" ] || return 0
+  host_resolves "$host" && return 0
+  ip="$(ts_status | awk -v n="$host" '$1 ~ /^[0-9]/ && $2==n {print $1; exit}')"
+  [ -n "$ip" ] && printf '%s\n' -o "HostName=$ip" -o "HostKeyAlias=$host"
+  return 0
+}
+
 # Run a command string on a host as a SPECIFIC login — locally if it's this
 # machine (the login is irrelevant to a local shell), else over SSH as that user.
 # The dashboard probes the same host as several users, so the login is explicit.
 rssh_as() {
   local login="$1" host="$2"; shift 2
-  if is_local "$host"; then sh -c "$*"; else ssh "${SSH_OPTS[@]}" "$login@$host" "$*"; fi
+  if is_local "$host"; then sh -c "$*"
+  else
+    # unquoted on purpose: the options hold no spaces or globs
+    # shellcheck disable=SC2046
+    ssh "${SSH_OPTS[@]}" $(ssh_host_opts "$host") "$login@$host" "$*"
+  fi
 }
 
 # Convenience wrapper: run on a host as its PRIMARY login (login_for). Used by the
@@ -610,8 +653,9 @@ remote_script() {
     # "__EXIT__ <code>" line when it ran unattended
     outcome) printf 'd="$HOME/.cache/tuimux/routines"; [ -f "$d/%s.exit" ] && printf "__EXIT__ %%s\\n" "$(cat "$d/%s.exit")"; cat "$d/%s.outcome" 2>/dev/null; true' "${1:-}" "${1:-}" "${1:-}" ;;
     claude_check) claude_check_script ;;
-    # the ssh options, one per line, so the dashboard's shells honour the config
-    sshopts) printf '%s\n' "${SSH_OPTS[@]}" ;;
+    # the ssh options, one per line, so the dashboard's shells honour the config;
+    # given a host, also what it takes to reach it when its name doesn't resolve
+    sshopts) printf '%s\n' "${SSH_OPTS[@]}"; ssh_host_opts "${1:-}" ;;
     *)      return 1 ;;
   esac
 }
@@ -644,7 +688,8 @@ do_attach() {
 remote_tty() {
   local host="$1" login="$2" cmd="$3"
   # Force a portable TERM so remote tmux doesn't choke on xterm-ghostty.
-  TERM="$TUIMUX_REMOTE_TERM" ssh -t "${SSH_OPTS[@]}" \
+  # shellcheck disable=SC2046
+  TERM="$TUIMUX_REMOTE_TERM" ssh -t "${SSH_OPTS[@]}" $(ssh_host_opts "$host") \
     -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$login@$host" "$cmd"
 }
 
