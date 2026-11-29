@@ -27,7 +27,7 @@ class RoutineActions:
         r = self._cur_routine()
         if r is None:
             return
-        login, info, sess = self._routine_info(r)
+        login, _, sess = self._routine_info(r)
         entry = self._rstate.get(r["name"]) or {}
         if sess is None:
             if entry.get("last") and not entry.get("done"):
@@ -74,7 +74,7 @@ class RoutineActions:
         r = self._cur_routine()
         if r is None or r["name"] in self._launching:
             return
-        login, info, sess = self._routine_info(r)
+        login, _, sess = self._routine_info(r)
         if sess is not None:  # already running: just go to it
             self._mark_routines(r["name"], opened=True)
             self._spawn(["__open", "auto", r["host"], login, sess["name"], "attach"])

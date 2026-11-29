@@ -20,7 +20,7 @@ from .theme import (
     AGENT,
     AMBER,
     MUTED,
-    SESSION_COLUMNS,
+    SESSION_WIDTHS,
     _marker,
     _row,
 )
@@ -74,17 +74,25 @@ class SessionsView:
         component, so Terminal.app's "<login> — …" decorations don't get in the way.
         Returns a list (a session can be open in more than one local window); empty
         if it isn't open anywhere on this Mac."""
-        locs = []
+        return self._window_index().get(session_name, [])
+
+    def _window_index(self):
+        """Session name → its window labels, rebuilt only after a window scan.
+
+        `_view` asks for every session twice a second; walking every title for
+        each of them was most of its cost. A scan replaces `_windows` with a new
+        list, so the list's identity says whether the index is still good."""
+        cached = self._win_index
+        if cached and cached[0] is self._windows and cached[1] == self._self_win:
+            return cached[2]
+        index = {}
         for idx, title in self._windows:
-            if any(
-                p.split(" · ", 1)[0].strip() == session_name
-                for p in _title_parts(title)
-            ):
-                if self._self_win is not None and idx == self._self_win:
-                    locs.append("this window")
-                else:
-                    locs.append("other window")
-        return locs
+            mine = self._self_win is not None and idx == self._self_win
+            label = "this window" if mine else "other window"
+            for name in {p.split(" · ", 1)[0].strip() for p in _title_parts(title)}:
+                index.setdefault(name, []).append(label)
+        self._win_index = (self._windows, self._self_win, index)
+        return index
 
     def _open_in_cell(self, s, locs):
         """OPEN IN — where you can reach this session.
@@ -386,9 +394,9 @@ class SessionsView:
         row you can act on (every action gates on action in (attach|new))."""
         # dashes sized to each column so the line reads as continuous across the
         # whole table (the row's "open_in" cell is the OPEN IN column, "open")
-        widths = {
-            ("open_in" if key == "open" else key): w for key, _, w in SESSION_COLUMNS
-        }
         meta = {"host": None, "login": "", "session": None, "action": "separator"}
-        cells = {col: (("─" * w, "dim"),) for col, w in widths.items()}
+        cells = {
+            ("open_in" if key == "open" else key): (("─" * w, "dim"),)
+            for key, w in SESSION_WIDTHS.items()
+        }
         return _row(meta, **cells)

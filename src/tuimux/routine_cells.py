@@ -113,8 +113,7 @@ def _parse_outcome(out):
     non-empty line (cut at 200 characters), and the code from an
     ``__EXIT__ <n>`` line, which only unattended runs write (else None)."""
     code, line = None, ""
-    for ln in out.splitlines():
-        ln = ln.strip()
+    for ln in map(str.strip, out.splitlines()):
         if ln.startswith("__EXIT__"):
             tail = ln[len("__EXIT__") :].strip()
             code = int(tail) if tail.lstrip("-").isdigit() else None

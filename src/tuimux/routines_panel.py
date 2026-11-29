@@ -99,7 +99,7 @@ class RoutinesPanel:
 
     def _routine_state(self, r, now):
         """Everything a routine's row shows, worked out once (starts nothing)."""
-        login, info, sess = self._routine_info(r)
+        _, info, sess = self._routine_info(r)
         try:
             sched = routines.parse(r["schedule"])
         except ValueError:
