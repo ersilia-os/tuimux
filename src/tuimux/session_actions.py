@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import tempfile
 import time
 
 from textual import work
@@ -69,21 +70,25 @@ class SessionActions:
     def _spawn(self, args):
         # Off the UI thread, and with stderr kept: a terminal that can't be
         # opened must say so here, not scribble on the screen or fail unseen.
-        try:
-            r = subprocess.run(
-                ["bash", ENGINE, *args],
-                env=_ENV,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=SPAWN_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            return
-        if r.returncode and r.stderr.strip():
-            msg = _ANSI.sub("", r.stderr).strip().splitlines()[-1]
-            self.call_from_thread(self.notify, msg, severity="error", timeout=10)
+        # A file, not a pipe: what the engine starts (a browser, a terminal) can
+        # outlive it holding stderr, and a pipe would keep us waiting for it.
+        with tempfile.TemporaryFile() as errs:
+            try:
+                rc = subprocess.run(
+                    ["bash", ENGINE, *args],
+                    env=_ENV,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=errs,
+                    timeout=SPAWN_TIMEOUT,
+                ).returncode
+            except subprocess.TimeoutExpired:
+                return
+            errs.seek(0)
+            lines = _ANSI.sub("", errs.read().decode(errors="replace")).split("\n")
+        lines = [ln.strip() for ln in lines if ln.strip()]
+        if rc and lines:
+            self.call_from_thread(self.notify, lines[-1], severity="error", timeout=10)
 
     def _act(self, kind, host, login, *args):
         # Show the action on its row at once ("closing…", the new name, …); the

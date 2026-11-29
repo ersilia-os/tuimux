@@ -156,7 +156,7 @@ linux_term_detect() {
   while [ "${pid:-0}" -gt 1 ] && [ "$hops" -lt 20 ]; do
     comm="$(cat "$proc/$pid/comm" 2>/dev/null)" || break
     case "$comm" in
-      ghostty*)        echo ghostty; return ;;
+      *ghostty*)       echo ghostty; return ;;   # also wrapped builds (.ghostty-wrapped)
       ptyxis*)         echo ptyxis;  return ;;
       gnome-terminal*) echo gnome;   return ;;
     esac
@@ -887,20 +887,29 @@ ghostty_tab_window() {
 # shell to pick the command up, and if none does (Ghostty wasn't focused, the rc
 # didn't run) it takes the file back — so it can't hijack the next terminal opened
 # by hand — and opens a window instead. A session always opens somewhere.
+# Several opens can run at once (routines start together), so the file is taken
+# with noclobber, one tab at a time, and only ever removed by the one who wrote it.
 ghostty_linux_tab() {
-  local win="$1" i=0; shift
+  local win="$1" i=0 mine; shift
+  mine="$(build_exec_cmd "$@")"
   mkdir -p "$(dirname "$TUIMUX_NEXT_TAB")" 2>/dev/null
-  ( umask 077; build_exec_cmd "$@" > "$TUIMUX_NEXT_TAB" ) 2>/dev/null \
-    || { ghostty_linux_window "$@"; return; }
-  gdbus call --session --dest com.mitchellh.ghostty \
+  until ( set -C; umask 077; printf '%s\n' "$mine" > "$TUIMUX_NEXT_TAB" ) 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -lt 100 ] || { ghostty_linux_window "$@"; return; }
+    sleep 0.1
+  done
+  gdbus call --session --timeout 3 --dest com.mitchellh.ghostty \
     --object-path "/com/mitchellh/ghostty/window/$win" \
     --method org.gtk.Actions.Activate new-tab '[]' '{}' >/dev/null 2>&1
-  while [ -e "$TUIMUX_NEXT_TAB" ] && [ "$i" -lt "${TUIMUX_TAB_WAIT:-50}" ]; do
+  i=0
+  while [ "$(cat "$TUIMUX_NEXT_TAB" 2>/dev/null)" = "$mine" ]; do
+    if [ "$i" -ge "${TUIMUX_TAB_WAIT:-50}" ]; then
+      rm -f "$TUIMUX_NEXT_TAB"
+      ghostty_linux_window "$@"
+      return
+    fi
     sleep 0.1; i=$((i + 1))
   done
-  [ -e "$TUIMUX_NEXT_TAB" ] || return 0
-  rm -f "$TUIMUX_NEXT_TAB"
-  ghostty_linux_window "$@"
 }
 
 linux_spawn() {

@@ -1048,7 +1048,7 @@ def test_linux_ghostty_tab_hands_the_command_to_the_new_shell():
             f'*) mv "$TUIMUX_NEXT_TAB" {took} ;; esac; }}; '
         )
         _, log = _ghostty_tab(d, [4], stubs=consume)
-        assert open(took).read() == "exec bash x __attach h s attach"
+        assert open(took).read().strip() == "exec bash x __attach h s attach"
         assert "WINDOW" not in log  # the tab took it: no fallback window
 
 
