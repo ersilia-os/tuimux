@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 — 2026-11-29
 
 - **Filter and jump.** `/` opens a filter bar under the sessions table: rows narrow as you type (machine, session, folder, state; several words must all match). `enter` keeps the filter, `escape` clears it. `j` jumps to the next session waiting on you.
 
