@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.3 — 2026-11-29
+
+- **Machines stay reachable without MagicDNS.** If a machine's name doesn't resolve, tuimux connects to its Tailscale IP instead. Such machines used to show as unreachable although Tailscale reported them online. (#37)
+
 ## v0.5.2 — 2026-11-29
 
 - **Sessions open in the right terminal on Linux.** tuimux finds the terminal the dashboard runs in from the process tree, not from environment variables, which are stale inside tmux. On Ubuntu with Ghostty it used to open sessions in another terminal, or nothing at all. (#35)
