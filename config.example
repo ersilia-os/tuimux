@@ -39,7 +39,8 @@
 
 # Which terminal to drive when opening sessions in new tabs/windows. Auto-detected;
 # set to force a driver. macOS: ghostty | terminal (Apple Terminal.app).
-# Linux: gnome (GNOME Terminal) | custom (use TUIMUX_TERM_CMD) | generic.
+# Linux: ghostty (tabs need autostart on and a single Ghostty window; otherwise
+# windows) | ptyxis | gnome (GNOME Terminal) | custom (use TUIMUX_TERM_CMD) | generic.
 # TUIMUX_TERM=ghostty
 
 # Linux only — open sessions in ANY terminal via a command template. {cmd} is
