@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.1 — 2026-11-29
+
+- The tables no longer draw a horizontal scroll bar. They still scroll sideways (trackpad, or shift + wheel). The vertical bar is one cell wide instead of two. (#29)
+
 ## v0.4.0 — 2026-11-29
 
 - **Routines**: Claude prompts on a schedule, each on a fixed computer, run from the dashboard (`v` shows them). Grouped by computer; THIS RUN says whether the current period's run happened.
