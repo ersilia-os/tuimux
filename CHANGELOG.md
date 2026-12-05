@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.4 — 2026-12-05
+
+- **Sessions fit the terminal that opens them.** A session could show at another computer's size, as an inset surrounded by dots, because its windows were pinned to a fixed size. tuimux now clears that pin every time it opens a session. For a session that is already open, press `f` ("fit size") in the dashboard. (#40)
+- **The first session on a machine gets its title and colour.** With no tmux session running yet, a new tab kept the launch command as its title and the status bar kept the default colour. Run `tuimux autostart on` once per machine to update the rc block. (#39)
+
 ## v0.5.3 — 2026-11-29
 
 - **Machines stay reachable without MagicDNS.** If a machine's name doesn't resolve, tuimux connects to its Tailscale IP instead. Such machines used to show as unreachable although Tailscale reported them online. (#37)
