@@ -1,4 +1,4 @@
-"""What you can do to sessions and machines: open, detach, close, rename."""
+"""What you can do to sessions and machines: open, detach, fit, close, rename."""
 
 import re
 import subprocess
@@ -53,6 +53,7 @@ def _session_options(meta):
     ]
     if opened:  # only meaningful when it's actually open
         opts.append(("⏏  detach (close its tab, keep running)", "detach"))
+        opts.append(("⤢  fit to the terminal (clear the dots)", "fit"))
     opts.append(("✕  close (kill session)", "close"))
     return opts
 
@@ -131,6 +132,7 @@ class SessionActions:
             "window": self.action_window,
             "rename": self.action_rename,
             "detach": self.action_detach,
+            "fit": self.action_fit,
             "close": self.action_close,
             "open": self.action_open,
         }
@@ -181,6 +183,12 @@ class SessionActions:
         m = self._cur()
         if m and m["action"] == "attach":
             self._act("detach", m["host"], m.get("login", ""), m["session"])
+
+    def action_fit(self):
+        """Let the highlighted session take the size of the terminal using it."""
+        m = self._cur()
+        if m and m["action"] == "attach":
+            self._act("fit", m["host"], m.get("login", ""), m["session"])
 
     def action_close(self):
         """Close the highlighted session, after asking."""

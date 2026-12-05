@@ -401,10 +401,24 @@ def test_new_session_sets_its_options_in_one_tmux_call():
             },
         )
         calls = open(log).read().splitlines()
-    assert len(calls) == 1, calls
-    assert "set -g set-titles on ;" in calls[0]
-    assert "set -g status-style" in calls[0]
-    assert calls[0].index("set-titles") < calls[0].index("new -A -s happy-curie")
+    # the fit script first (two calls; the session doesn't exist, so no windows) …
+    assert calls[0] == "set -gq window-size latest"
+    assert calls[1].startswith("list-windows -t =happy-curie")
+    # … then one call that sets the options and creates the session
+    assert len(calls) == 3, calls
+    assert "set -g set-titles on ;" in calls[2]
+    assert "set -g status-style" in calls[2]
+    assert calls[2].index("set-titles") < calls[2].index("new -A -s happy-curie")
+
+
+def test_fit_script_clears_the_size_pin_on_every_window():
+    r = subprocess.run(
+        ["bash", hostmod.ENGINE, "__remote", "fit", "work"],
+        capture_output=True,
+        text=True,
+    )
+    assert "list-windows -t '=work'" in r.stdout
+    assert "set -wqu -t {} window-size" in r.stdout
 
 
 def test_autostart_snippet_carries_every_guard():
@@ -2304,6 +2318,8 @@ def test_actions_use_the_shell_remotely_and_the_engine_locally():
         assert calls == ["<rename old new>"]
         hostmod.host_action("kill", "me", "u", "s")  # the local host: engine path
         assert calls == ["<rename old new>"]
+        hostmod.host_action("fit", "remote-box", "u", "s")
+        assert calls[-1] == "<fit s>"
 
 
 def test_reprobe_targets_one_host_and_skips_in_flight():
@@ -2750,7 +2766,7 @@ def test_session_menu_options_are_unchanged():
     closed = [i for _, i in opts({"action": "attach", "open": False})]
     assert closed == ["open", "window", "rename", "close"]
     shown = [i for _, i in opts({"action": "attach", "open": True})]
-    assert shown == ["open", "window", "rename", "detach", "close"]
+    assert shown == ["open", "window", "rename", "detach", "fit", "close"]
 
 
 def test_this_run_dates_are_short():

@@ -23,7 +23,7 @@
 #   tuimux doctor             Check local deps + per-host reachability and remote tmux
 #   tuimux -h|--help          This help
 #
-# Everything else (open / rename / detach / close / keep-awake) lives in the
+# Everything else (open / rename / detach / fit size / close / keep-awake) lives in the
 # dashboard. This script is the engine it calls for discovery, probing, actions.
 #
 # Config (optional): ~/.config/tuimux/config  — see config.example for the full,
@@ -693,6 +693,11 @@ remote_script() {
     detach) printf "tmux detach-client -s '%s' 2>/dev/null" "${1:-}" ;;
     kill)   printf "tmux kill-session -t '%s' 2>/dev/null" "${1:-}" ;;
     rename) printf "tmux rename-session -t '%s' '%s'" "${1:-}" "${2:-}" ;;
+    # let a session take the size of the terminal that uses it: `resize-window`
+    # (run by anything inside it) pins a window to one size, which then shows as an
+    # inset surrounded by dots in every terminal of another size. Clear that pin on
+    # each of its windows; tmux then follows the terminal that attached or typed last.
+    fit)    printf "tmux set -gq window-size latest; tmux list-windows -t '=%s' -F '#{window_id}' 2>/dev/null | xargs -I{} tmux set -wqu -t {} window-size" "${1:-}" ;;
     awake)  awake_toggle_script ;;
     launch) launch_script "$@" ;;
     # what the routine's claude wrote about its run (empty if nothing), after an
@@ -722,6 +727,7 @@ do_attach() {
     *)      return 0 ;;
   esac
   cmd="tmux $(status_style "$host" "$login")$cmd"   # tint the bar with the machine's colour
+  cmd="$(remote_script fit "$nm"); $cmd"            # and fit it to this terminal
   if is_local "$host"; then
     surface "$mode" sh -c "$cmd"
   else
@@ -758,7 +764,7 @@ remote_session() {
 # the tab at any point. Returns the exit code for surface (0 closes the tab).
 remote_reconnect() {
   local host="$1" login="$2" session="$3" wait=3 ec cmd
-  cmd="tmux $(status_style "$host" "$login")$(tmux_opts)attach -t '=$session'"
+  cmd="$(remote_script fit "$session"); tmux $(status_style "$host" "$login")$(tmux_opts)attach -t '=$session'"
   printf '\n\033[33m[tuimux] connection to %s lost — reconnecting … (Enter closes this tab)\033[0m\n' "$host" >&2
   while :; do
     read -r -t "$wait" _ 2>/dev/null </dev/tty
@@ -1958,6 +1964,7 @@ case "${1:-}" in
   __attach      ) shift; do_attach "${1:-}" "${2:-}" "${3:-}" "${4:-}" exec ;;
   __open        ) shift; open_surface "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   __detach      ) shift; detach_session "${1:-}" "${2:-}" "${3:-}" ;;
+  __fit         ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script fit "${3:-}")" ;;
   __killraw     ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script kill "${3:-}")" ;;
   __renameto    ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script rename "${3:-}" "${4:-}")" ;;
   # print (don't run) the remote script for a dashboard action: __remote <kind> [args]

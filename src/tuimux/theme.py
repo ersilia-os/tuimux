@@ -121,6 +121,7 @@ _STATE_STYLE = {
 _PENDING_LABEL = {
     "kill": "closing…",
     "detach": "detaching…",
+    "fit": "fitting…",
     "rename": "renaming…",
     "awake": "☕ …",
 }
