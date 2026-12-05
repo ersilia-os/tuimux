@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.5 — 2026-12-05
+
+- **Ghostty tabs open without keystrokes on macOS.** With a Ghostty that can be scripted (1.4 has it), tuimux asks Ghostty to open the tab or window with the session's command, instead of pressing Cmd-T and typing. Nothing is typed into a shell or its history, there is no timing delay, and session names with spaces work. The tab closes itself when the session ends. An older Ghostty keeps the previous behaviour. (#44)
+- **`tuimux mouse off` stays off.** Opening a session used to turn tmux mouse mode on again. The choice is now recorded and applied on every open. If you never chose, sessions tuimux opens keep mouse on. (#43)
+- **The tests pass when run inside a tuimux session.** (#42)
+
 ## v0.5.4 — 2026-12-05
 
 - **Sessions fit the terminal that opens them.** A session could show at another computer's size, as an inset surrounded by dots, because its windows were pinned to a fixed size. tuimux now clears that pin every time it opens a session. For a session that is already open, press `f` ("fit size") in the dashboard. (#40)
