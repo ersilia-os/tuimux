@@ -30,7 +30,7 @@ pip install git+https://github.com/ersilia-os/tuimux
 | `tuimux attach [name]` | put this terminal into a tmux session (attach or create) |
 | `tuimux detach` | detach this terminal; the session keeps running |
 | `tuimux autostart on\|off\|status` | auto-tmux every new local terminal |
-| `tuimux mouse on\|off\|status` | tmux mouse mode (wheel scrolls the pane) |
+| `tuimux mouse on\|off\|status` | tmux mouse mode (wheel scrolls the pane); on by default in the sessions tuimux opens |
 | `tuimux login [host user[,user…]]` | show/set the SSH user(s) per host |
 | `tuimux devices` | list every device in the tailnet |
 | `tuimux doctor` | check your setup |
