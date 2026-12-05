@@ -1269,6 +1269,72 @@ def test_ghostty_new_tab_targets_dashboard_window():
     assert "RAISED_SELF" not in win  # new window → a brand-new window, left alone
 
 
+def _native_ghostty(d, call, tab_id="tab-1"):
+    """Run an engine call with an osascript stub that answers like Ghostty's own
+    scripting; returns (stdout, the AppleScript it was given)."""
+    cap = os.path.join(d, "osa")
+    stubs = (
+        f"osascript(){{ printf '%s\\n' \"$*\" >> {cap}; cat >> {cap} 2>/dev/null; "
+        f'[ -n "{tab_id}" ] && echo {tab_id}; return 0; }}; '
+        "ghostty_raise_self(){ echo RAISED_SELF; }; "
+    )
+    env = {"TUIMUX_TABS": os.path.join(d, "tabs"), "TUIMUX_SELF_HOST": "me"}
+    out = _engine_func(call, env=env, stubs=stubs)
+    return out, (open(cap).read() if os.path.exists(cap) else "")
+
+
+def test_ghostty_opens_tabs_through_its_own_scripting():
+    # No keystrokes: the command goes to Ghostty as the tab's command, quoted, and
+    # the tab's id is kept so the tab can close itself when the session ends.
+    with tempfile.TemporaryDirectory() as d:
+        out, osa = _native_ghostty(
+            d, "ghostty_native_spawn t bash x __attach h u 'my s' new"
+        )
+        assert "new tab in target with configuration" in osa
+        assert "/usr/bin/env bash x __attach h u my\\\\ s new" in osa  # not `bash …`
+        assert '"TUIMUX_SELF_HOST=me"' in osa and '"TUIMUX_TAB=' in osa
+        assert "keystroke" not in osa and "RAISED_SELF" not in out
+        (token,) = os.listdir(os.path.join(d, "tabs"))
+        assert open(os.path.join(d, "tabs", token)).read().strip() == "tab-1"
+
+        _, osa = _native_ghostty(d, "ghostty_native_spawn n bash x __attach h u s new")
+        assert "new window with configuration" in osa
+
+
+def test_ghostty_falls_back_to_keystrokes_when_it_cannot_be_scripted():
+    with tempfile.TemporaryDirectory() as d:
+        marker = os.path.join(d, "skip")
+        call = (
+            f"TUIMUX_SKIP_AUTOSTART={marker}; os_kind(){{ echo darwin; }}; "
+            "term_kind(){ echo ghostty; }; term_spawn tab bash x __attach h u s new"
+        )
+        out, osa = _native_ghostty(d, call, tab_id="")  # no id back: not scriptable
+        assert "RAISED_SELF" in out and "keystroke" in osa
+        assert os.path.exists(marker)  # a shell starts: autostart must stand down
+        assert not os.path.exists(os.path.join(d, "tabs"))
+
+        os.remove(marker)
+        _native_ghostty(d, call)  # scriptable: no shell, so no marker left behind
+        assert not os.path.exists(marker)
+
+
+def test_native_tab_closes_itself_only_while_its_terminal_exists():
+    with tempfile.TemporaryDirectory() as d:
+        tabs = os.path.join(d, "tabs")
+        os.mkdir(tabs)
+        with open(os.path.join(tabs, "tok"), "w") as f:
+            f.write("tab-9\n")
+        cap = os.path.join(d, "osa")
+        # the test has no terminal, like a tab that was closed by hand: Ghostty
+        # reuses tab ids, so nothing may be closed — only the id forgotten
+        _engine_func(
+            "tab_close_self",
+            env={"TUIMUX_TABS": tabs, "TUIMUX_TAB": "tok"},
+            stubs=f"osascript(){{ cat >> {cap}; }}; ",
+        )
+        assert not os.path.exists(cap) and os.listdir(tabs) == []
+
+
 def test_terminal_new_tab_pins_dashboard_window_id():
     # Terminal.app hides our title, so a new *tab* pins the dashboard by the window
     # id we captured at startup (set index … to 1) before Cmd-T; a *window* doesn't.

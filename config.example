@@ -63,9 +63,10 @@
 # is the universally-present xterm-256color. (Local sessions keep your TERM.)
 # TUIMUX_REMOTE_TERM=xterm-256color
 
-# Pause (seconds) after opening a new tab/window before the command is sent to
-# it. Lower = snappier opens; raise it only if the first keystrokes ever get
-# dropped when opening a session on a slow machine.
+# Pause (seconds) after opening a new tab/window before the command is typed
+# into it. Only used where tuimux has to type: Terminal.app tabs, and a Ghostty
+# too old to be scripted. Lower = snappier opens; raise it only if the first
+# keystrokes ever get dropped when opening a session on a slow machine.
 # TUIMUX_SPAWN_DELAY=0.2
 
 # The dashboard settings below are read from this file too; an environment

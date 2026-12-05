@@ -72,6 +72,9 @@ TUIMUX_SKIP_AUTOSTART="${TUIMUX_SKIP_AUTOSTART:-$HOME/.cache/tuimux/skip-autosta
 # Ghostty on Linux opens a tab with a plain shell and takes no command, so the
 # attach command waits in this file for that shell's autostart block to run it.
 TUIMUX_NEXT_TAB="${TUIMUX_NEXT_TAB:-$HOME/.cache/tuimux/next-tab}"
+# Where a tab opened through Ghostty's own scripting finds its tab id, to close
+# itself when its session ends (see ghostty_native_spawn / tab_close_self).
+TUIMUX_TABS="${TUIMUX_TABS:-$HOME/.cache/tuimux/tabs}"
 
 CONFIG_FILE="${TUIMUX_CONFIG:-$HOME/.config/tuimux/config}"
 # shellcheck disable=SC1090
@@ -1047,6 +1050,76 @@ end tell
 OSA
 }
 
+# Ghostty's own AppleScript dictionary (macOS; Ghostty 1.4 has it): open a tab or
+# window that runs the command directly — $1 = "t" (tab) or "n" (window). No
+# keystrokes, so no Accessibility permission, no guessing when a shell is ready,
+# nothing typed into a shell (and its history), and names with spaces survive.
+# Fails (→ the caller falls back to keystrokes) on a Ghostty without it.
+#   • The command runs without your shell's rc, so PATH is handed over from the
+#     dashboard — that is where tmux, ssh and tailscale were found.
+#   • A tab opens in the dashboard's window, found by its "tuimux" tab.
+#   • Ghostty keeps such a tab open after its command ends, so the tab gets a
+#     token (TUIMUX_TAB) and we note its Ghostty id under it: tab_close_self,
+#     run by the engine inside the tab, closes it when the session is over.
+ghostty_native_spawn() {
+  local key="$1" token cmd="" a envs id; shift
+  token="$$.$RANDOM"
+  # Through `env`: Ghostty rewrites a command that starts with a shell's name to
+  # load its shell integration (`bash --posix` …), which the engine must not get.
+  for a in /usr/bin/env "$@"; do printf -v cmd '%s %q' "$cmd" "$a"; done
+  envs="\"TUIMUX_TAB=$token\", \"PATH=$(osa_escape "$PATH")\""
+  [ -n "${TUIMUX_SELF_HOST:-}" ] && envs="$envs, \"TUIMUX_SELF_HOST=$(osa_escape "$TUIMUX_SELF_HOST")\""
+  id="$(osascript 2>/dev/null <<OSA
+if application "Ghostty" is not running then error "ghostty is not running"
+tell application "Ghostty"
+  set cfg to {command:"$(osa_escape "${cmd# }")", environment variables:{$envs}}
+  if "$key" is "n" then
+    set w to new window with configuration cfg
+    return id of selected tab of w
+  end if
+  set target to front window
+  repeat with w in windows
+    repeat with t in tabs of w
+      if (name of t) is "$TUIMUX_SELF_TITLE" then set target to contents of w
+    end repeat
+  end repeat
+  set t to new tab in target with configuration cfg
+  return id of t
+end tell
+OSA
+)" || return 1
+  [ -n "$id" ] || return 1
+  mkdir -p "$TUIMUX_TABS" 2>/dev/null && printf '%s\n' "$id" > "$TUIMUX_TABS/$token"
+  # ids of tabs that died without closing themselves (killed, a crash)
+  find "$TUIMUX_TABS" -type f -mtime +1 -delete 2>/dev/null
+  return 0
+}
+
+# Close the Ghostty tab this engine runs in, if ghostty_native_spawn opened it.
+# The id file is written just after the tab appears, so wait for it briefly.
+tab_close_self() {
+  [ -n "${TUIMUX_TAB:-}" ] || return 0
+  local f="$TUIMUX_TABS/$TUIMUX_TAB" id i=0
+  # Our terminal is already gone (you closed the tab): nothing to close — and
+  # Ghostty reuses tab ids, so asking now could close a tab opened since.
+  { : > /dev/tty; } 2>/dev/null || { rm -f "$f"; return 0; }
+  while [ ! -s "$f" ] && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  id="$(cat "$f" 2>/dev/null)"; rm -f "$f"
+  [ -n "$id" ] || return 0
+  osascript >/dev/null 2>&1 <<OSA
+tell application "Ghostty"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if (id of t) is "$id" then
+        close tab t
+        return
+      end if
+    end repeat
+  end repeat
+end tell
+OSA
+}
+
 ghostty_spawn() {
   local key="$1"; shift
   local env=()
@@ -1106,6 +1179,10 @@ term_spawn() {
   # Linux launchers run the attach command directly, with no interactive shell
   # in between — so there is no rc snippet to hold back, and no marker to leave.
   if [ "$(os_kind)" = linux ]; then linux_spawn "$mode" "$@"; return; fi
+  # Ghostty that can be scripted runs the command itself: no shell, no marker.
+  if [ "$(term_kind)" = ghostty ]; then
+    case "$mode" in window) ghostty_native_spawn n "$@" ;; *) ghostty_native_spawn t "$@" ;; esac && return 0
+  fi
   # This surface is ours and carries its own attach command, so tell the
   # `tuimux autostart` rc snippet to leave the new shell alone (it consumes the
   # marker and skips auto-attaching). Harmless when autostart is off.
@@ -1128,6 +1205,24 @@ term_spawn() {
 # Ghostty: tabs are radio buttons in each window's tab group; single-tab windows
 # have no tab group, so we fall back to the window name.
 ghostty_windows() {
+  local out
+  # Ghostty's own dictionary lists every tab by name, without Accessibility.
+  out="$(osascript 2>/dev/null <<'OSA'
+if application "Ghostty" is not running then return ""
+tell application "Ghostty"
+  set out to ""
+  set i to 0
+  repeat with w in windows
+    set i to i + 1
+    repeat with t in tabs of w
+      set out to out & i & "|" & (name of t) & linefeed
+    end repeat
+  end repeat
+  return out
+end tell
+OSA
+)" && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+  # An older Ghostty: read the tab bar through System Events.
   osascript 2>/dev/null <<'OSA'
 tell application "System Events"
   if not (exists process "ghostty") then return ""
@@ -1221,6 +1316,23 @@ self_winid() {
 ghostty_focus() {
   local n="$1"
   [ ${#n} -ge 3 ] || return 1
+  # Ghostty's own dictionary first; System Events for an older Ghostty.
+  osascript >/dev/null 2>&1 <<OSA && return 0
+if application "Ghostty" is not running then error "ghostty is not running"
+tell application "Ghostty"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if (name of t) contains "$n" then
+        select tab t
+        activate window w
+        activate
+        return
+      end if
+    end repeat
+  end repeat
+  error "not found"
+end tell
+OSA
   osascript >/dev/null 2>&1 <<OSA
 tell application "System Events" to tell process "ghostty"
   set target to missing value
@@ -1961,7 +2073,11 @@ case "${1:-}" in
   __loginsfor   ) shift; mapping_for "${1:-}"; echo ;;
   # set a mapping (host user); an empty user removes it
   __setlogin    ) shift; if [ -n "${2:-}" ]; then cmd_login "${1:-}" "${2:-}" >/dev/null 2>&1; else cmd_login --rm "${1:-}" >/dev/null 2>&1; fi ;;
-  __attach      ) shift; do_attach "${1:-}" "${2:-}" "${3:-}" "${4:-}" exec ;;
+  # in a tab of its own: close it when done; if the tab is closed under us, just
+  # forget its id
+  __attach      ) shift; trap tab_close_self EXIT
+                  trap 'rm -f "$TUIMUX_TABS/${TUIMUX_TAB:-.}" 2>/dev/null; trap - EXIT; exit 129' HUP TERM
+                  do_attach "${1:-}" "${2:-}" "${3:-}" "${4:-}" exec ;;
   __open        ) shift; open_surface "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   __detach      ) shift; detach_session "${1:-}" "${2:-}" "${3:-}" ;;
   __fit         ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script fit "${3:-}")" ;;
