@@ -379,6 +379,34 @@ def test_autostart_state_reports_on_off_for_the_panel():
         assert state() == "off"
 
 
+def test_new_session_sets_its_options_in_one_tmux_call():
+    # A separate `tmux set` can't reach a server that isn't running yet, so the
+    # first session on a host came up untitled. The options must share the call
+    # that creates the session.
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "log")
+        stub = os.path.join(d, "tmux")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$TMUX_LOG"\n')
+        os.chmod(stub, 0o755)
+        subprocess.run(
+            ["bash", hostmod.ENGINE, "__attach", "me", "someone", "happy-curie", "new"],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": d + os.pathsep + os.environ["PATH"],
+                "TMUX_LOG": log,
+                "TUIMUX_SELF_HOST": "me",
+            },
+        )
+        calls = open(log).read().splitlines()
+    assert len(calls) == 1, calls
+    assert "set -g set-titles on ;" in calls[0]
+    assert "set -g status-style" in calls[0]
+    assert calls[0].index("set-titles") < calls[0].index("new -A -s happy-curie")
+
+
 def test_autostart_snippet_carries_every_guard():
     with tempfile.TemporaryDirectory() as d:
         rc = os.path.join(d, "rc")
@@ -391,7 +419,7 @@ def test_autostart_snippet_carries_every_guard():
         "case $- in *i*",  # interactive shells only
         "skip-autostart",  # the tuimux-spawned-tab exemption marker
         "__autoname",  # auto-named (happy-curie), not a bare number
-        "tmux new-session",  # each terminal → its own fresh session
+        "new-session",  # each terminal → its own fresh session
     ):
         assert guard in body, guard
 
@@ -405,7 +433,7 @@ def test_autostart_names_session_portably_not_zsh_broken():
         _autostart("on", rc)
         body = open(rc).read()
     assert "${_tx_name:+" not in body  # the zsh-broken splitting trick must be gone
-    assert 'tmux new-session -s "$_tx_name"' in body
+    assert '_tx_new -s "$_tx_name"' in body
 
 
 def test_autostart_bakes_absolute_tuimux_path():
@@ -2112,7 +2140,8 @@ def test_reconnect_reattaches_same_session_after_drop():
     out = _reconnect([255, 0, 0])  # attach drops → session still there → re-attach
     assert "connection to remotebox lost" in out
     assert "SSH tmux has-session -t '=work'" in out
-    assert "tmux attach -t '=work'" in out  # exact match, never `new -A`
+    assert "\\; attach -t '=work'" in out  # exact match, never `new -A`
+    assert "new -A" not in out
     assert out.strip().endswith("EC=0")
 
 

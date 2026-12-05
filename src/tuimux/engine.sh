@@ -264,25 +264,29 @@ host_color() {
   color_for_index "$(fleet_index "$1")"
 }
 
-# tmux options tuimux sets on every session it drives, as a "cmd1; cmd2; " prefix
-# (run on whichever host owns the session). set-titles makes window titles match
+# tmux options tuimux sets on every session it drives, as tmux commands to put in
+# front of the one that opens the session: `tmux $(tmux_opts)new -A -s name`.
+# They must share that invocation: a separate `tmux set` only reaches a running
+# server, so on a host with no session yet it failed and the first session came up
+# with tmux's defaults — no title, no colour. set-titles makes window titles match
 # the dashboard's "open in" detection; mouse on so the trackpad scrolls tmux's
 # scrollback and selects text — without it, being wrapped in tmux hides the
 # terminal's own scrollback and scrolling does nothing. (Hold Shift to bypass
 # tmux and use the terminal's native selection.) Kept in one place so the attach,
-# new, and autostart paths can't drift apart.
+# new, and routine paths can't drift apart.
 tmux_opts() {
-  printf "tmux set -g set-titles on; tmux set -g set-titles-string '#S · #W'; tmux set -g mouse on; "
+  printf '%s' "set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; set -g mouse on \\; "
 }
 
 # tmux commands that tint the status bar with the host's accent + a name label,
-# so once you're attached you can see at a glance which machine you're on.
+# so once you're attached you can see at a glance which machine you're on. Same
+# form as tmux_opts: commands for the invocation that opens the session.
 status_style() {
   local host="$1" login="${2:-}" label="$1"
   # show the login in the bar only when it isn't the default — the accent colour is
   # per-host, so this is what tells two attaches to one host as different users apart.
   [ -n "$login" ] && [ "$login" != "$TUIMUX_LOGIN" ] && label="$host · $login"
-  printf "tmux set -g status-style 'bg=%s,fg=#16161e'; tmux set -g status-left ' #[bold]%s#[nobold] '; tmux set -g status-left-length 40; " \
+  printf "set -g status-style 'bg=%s,fg=#16161e' \\\\; set -g status-left ' #[bold]%s#[nobold] ' \\\\; set -g status-left-length 40 \\\\; " \
     "$(host_color "$host")" "$label"
 }
 
@@ -710,14 +714,14 @@ do_attach() {
   case "$action" in
     attach) note "attaching to $session on $host (as $login) …"
             nm="$session"
-            cmd="$(tmux_opts)tmux attach -t '$session'" ;;
+            cmd="$(tmux_opts)attach -t '$session'" ;;
     new)    nm="$session"; [ "$nm" = "$NEW_SENTINEL" ] && nm="$(docker_name)"
             note "opening session '$nm' on $host (as $login) …"
-            cmd="$(tmux_opts)tmux new -A -s '$nm' -c \"\$HOME\"" ;;
+            cmd="$(tmux_opts)new -A -s '$nm' -c \"\$HOME\"" ;;
     none)   err "$host is unreachable."; return 1 ;;
     *)      return 0 ;;
   esac
-  cmd="$(status_style "$host" "$login")$cmd"   # tint the bar with the machine's colour
+  cmd="tmux $(status_style "$host" "$login")$cmd"   # tint the bar with the machine's colour
   if is_local "$host"; then
     surface "$mode" sh -c "$cmd"
   else
@@ -754,7 +758,7 @@ remote_session() {
 # the tab at any point. Returns the exit code for surface (0 closes the tab).
 remote_reconnect() {
   local host="$1" login="$2" session="$3" wait=3 ec cmd
-  cmd="$(status_style "$host" "$login")$(tmux_opts)tmux attach -t '=$session'"
+  cmd="tmux $(status_style "$host" "$login")$(tmux_opts)attach -t '=$session'"
   printf '\n\033[33m[tuimux] connection to %s lost — reconnecting … (Enter closes this tab)\033[0m\n' "$host" >&2
   while :; do
     read -r -t "$wait" _ 2>/dev/null </dev/tty
@@ -1365,8 +1369,7 @@ $prompt
 $delim
 $write_done
 dir=$dir; [ -d "\$dir" ] || dir="\$HOME"
-tmux new -d -s $(sh_quote "$session") -c "\$dir" || { echo "__FAIL__ tmux couldn't start the session"; exit 0; }
-$(tmux_opts)$(status_style "$host" "$login")
+tmux $(tmux_opts)$(status_style "$host" "$login")new -d -s $(sh_quote "$session") -c "\$dir" || { echo "__FAIL__ tmux couldn't start the session"; exit 0; }
 tmux send-keys -t $(sh_quote "=$session:") -l '$claude_cmd'
 tmux send-keys -t $(sh_quote "=$session:") Enter
 echo __LAUNCHED__
@@ -1465,7 +1468,7 @@ cat <<SNIP
 # terminal opened here is discoverable / re-attachable via tuimux.
 # Skip for one connection with:  TUIMUX_NO_AUTOTMUX=1 ssh <host>
 if [ -n "\$SSH_CONNECTION" ] && [ -z "\$TMUX" ] && [ -z "\$TUIMUX_NO_AUTOTMUX" ] && command -v tmux >/dev/null 2>&1; then
-  case \$- in *i*) tmux set -g mouse on 2>/dev/null; tmux new -A -s '$TUIMUX_DEFAULT_SESSION' ;; esac
+  case \$- in *i*) tmux set -g mouse on \\; new -A -s '$TUIMUX_DEFAULT_SESSION' ;; esac
 fi
 # <<< tuimux auto-tmux <<<
 SNIP
@@ -1581,12 +1584,14 @@ if [ -z "\$TMUX" ] && [ -z "\$SSH_CONNECTION" ] && [ -z "\$TUIMUX_NO_AUTOTMUX" ]
       command rm -f "\$HOME/.cache/tuimux/skip-autostart"   # this tab was opened by tuimux
     else
       _tx_name="\$('$self' __autoname 2>/dev/null || command tuimux __autoname 2>/dev/null)"
-      tmux set -g set-titles on; tmux set -g set-titles-string '#S · #W'
+      # The title options go in the same tmux call as new-session: on their own
+      # they can't reach a server that isn't running yet (the first terminal).
+      _tx_new() { tmux set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; new-session "\$@"; }
       # An explicit if, NOT a ":+" alternate-value expansion: zsh doesn't word-split
       # that, so tmux would get one "-s name" token → a " name" with a leading space.
-      if [ -n "\$_tx_name" ]; then tmux new-session -s "\$_tx_name" 2>/dev/null || tmux new-session
-      else tmux new-session; fi
-      unset _tx_name
+      if [ -n "\$_tx_name" ]; then _tx_new -s "\$_tx_name" 2>/dev/null || _tx_new
+      else _tx_new; fi
+      unset _tx_name; unset -f _tx_new
     fi ;;
   esac
 fi
