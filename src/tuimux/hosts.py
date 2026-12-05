@@ -185,6 +185,7 @@ def _shell(host, login, kind, *args, timeout):
 # Mutating per-host actions: dashboard kind -> engine command (same arg order).
 _ACTIONS = {
     "detach": "__detach",
+    "fit": "__fit",
     "kill": "__killraw",
     "rename": "__renameto",
     "awake": "__awaketoggle",
@@ -192,7 +193,7 @@ _ACTIONS = {
 
 
 def host_action(kind, host, login, *args):
-    """Run a mutating action (detach/kill/rename/awake) on a session's host.
+    """Run a mutating action (detach/fit/kill/rename/awake) on a session's host.
 
     Parameters
     ----------
