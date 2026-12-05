@@ -18,6 +18,19 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 # Never read the real ~/.config/tuimux/config (the dashboard and engine both do).
 os.environ["TUIMUX_CONFIG"] = os.devnull
+# Hermetic env: tuimux exports several TUIMUX_* vars into the shells it spawns (e.g.
+# TUIMUX_SELF_HOST when you run inside a tuimux session). If the test runner inherits
+# them, they override the stubbed tailscale/identity these tests set up and cause
+# spurious failures. Strip them once so the suite is independent of where it runs —
+# before importing tuimux, whose modules copy the environment as they load.
+for _leak in (
+    "TUIMUX_SELF_HOST",
+    "TUIMUX_SCOPE",
+    "TUIMUX_HOSTS",
+    "TUIMUX_LOGINS",
+    "TUIMUX_SELF_WINID",
+):
+    os.environ.pop(_leak, None)
 
 from tuimux import (  # noqa: E402
     app,
@@ -42,19 +55,6 @@ routines.STATE = os.path.join(_RT, "routines.json")
 # spawn (even a dry one) and which would make your next terminal skip auto-tmux.
 os.environ["TUIMUX_SKIP_AUTOSTART"] = os.path.join(_RT, "skip-autostart")
 from tuimux.cli import tuimux_bin  # noqa: E402
-
-# Hermetic env: tuimux exports several TUIMUX_* vars into the shells it spawns (e.g.
-# TUIMUX_SELF_HOST when you run inside a tuimux session). If the test runner inherits
-# them, they override the stubbed tailscale/identity these tests set up and cause
-# spurious failures. Strip them once so the suite is independent of where it runs.
-for _leak in (
-    "TUIMUX_SELF_HOST",
-    "TUIMUX_SCOPE",
-    "TUIMUX_HOSTS",
-    "TUIMUX_LOGINS",
-    "TUIMUX_SELF_WINID",
-):
-    os.environ.pop(_leak, None)
 
 
 @contextlib.contextmanager
