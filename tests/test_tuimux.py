@@ -198,7 +198,7 @@ def test_mouse_on_off_status_and_idempotency():
         with open(conf, "w") as f:
             f.write("set -g status on\n")  # pre-existing config to preserve
 
-        assert "off" in _mouse("status", conf, d)
+        assert "not set" in _mouse("status", conf, d)
         _mouse("on", conf, d)
         body = open(conf).read()
         assert "# >>> tuimux mouse >>>" in body and "set -g mouse on" in body
@@ -210,9 +210,15 @@ def test_mouse_on_off_status_and_idempotency():
 
         _mouse("off", conf, d)
         after = open(conf).read()
-        assert "tuimux mouse" not in after  # block removed
+        # the choice is recorded, not just removed: every open applies the setting
+        assert after.count("# >>> tuimux mouse >>>") == 1
+        assert "set -g mouse off" in after and "set -g mouse on" not in after
         assert "set -g status on" in after  # rest preserved
-        assert "off" in _mouse("status", conf, d)
+        assert "mouse: off" in _mouse("status", conf, d)
+
+        _mouse("on", conf, d)  # and back: still one block
+        body = open(conf).read()
+        assert body.count("# >>> tuimux mouse >>>") == 1 and "set -g mouse on" in body
 
 
 def _settings(env):
@@ -231,9 +237,42 @@ def test_mouse_state_command_reports_on_off():
             env = {**os.environ, "TUIMUX_TMUX_CONF": conf, "TMUX_TMPDIR": d}
             return _settings(env)["mouse"]
 
+        assert state() == "on"  # never chosen: on in the sessions tuimux opens
+        _mouse("off", conf, d)
         assert state() == "off"
         _mouse("on", conf, d)
         assert state() == "on"
+
+
+def test_opening_a_session_respects_mouse_off():
+    # `tuimux mouse off` used to be undone by the next open, which set it on again.
+    with tempfile.TemporaryDirectory() as d:
+        conf = os.path.join(d, "tmux.conf")
+        log = os.path.join(d, "log")
+        stub = os.path.join(d, "tmux")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$TMUX_LOG"\n')
+        os.chmod(stub, 0o755)
+
+        def opened():
+            open(log, "w").close()
+            subprocess.run(
+                ["bash", hostmod.ENGINE, "__attach", "me", "someone", "s", "new"],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": d + os.pathsep + os.environ["PATH"],
+                    "TMUX_LOG": log,
+                    "TUIMUX_SELF_HOST": "me",
+                    "TUIMUX_TMUX_CONF": conf,
+                },
+            )
+            return open(log).read()
+
+        assert "set -g mouse on ;" in opened()
+        _mouse("off", conf, d)
+        assert "set -g mouse off ;" in opened()
 
 
 def test_settings_command_batches_autostart_and_mouse():

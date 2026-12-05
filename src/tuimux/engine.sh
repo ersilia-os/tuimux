@@ -13,7 +13,8 @@
 #   tuimux autostart on|off   Auto-attach EVERY new local terminal to its own tmux
 #                  |status     session (edits your shell rc); status shows the state
 #   tuimux mouse on|off       Toggle tmux mouse mode — wheel scrolls the pane, not
-#                  |status     shell history (persists in ~/.tmux.conf)
+#                  |status     shell history (persists in ~/.tmux.conf; on by default
+#                             in the sessions tuimux opens)
 #   tuimux init <host>        Make a remote auto-tmux on SSH login (opt-in, asks first)
 #   tuimux login [host users] Show or set the SSH username(s) per host (for shared
 #                             machines). "users" may be comma-separated to see several
@@ -92,7 +93,7 @@ SSH_OPTS=(-o ConnectTimeout="$TUIMUX_SSH_TIMEOUT" -o BatchMode=yes -o StrictHost
 err()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 note() { printf '\033[2m%s\033[0m\n'  "$*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
-usage() { sed -n '3,27p' "$ENGINE_FILE" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,28p' "$ENGINE_FILE" | sed 's/^# \{0,1\}//'; }
 
 # Which terminal we're running inside, normalized to a spawn driver:
 #   ghostty   → drive Ghostty (AppleScript keybind + keystroke)
@@ -272,10 +273,11 @@ host_color() {
 # the dashboard's "open in" detection; mouse on so the trackpad scrolls tmux's
 # scrollback and selects text — without it, being wrapped in tmux hides the
 # terminal's own scrollback and scrolling does nothing. (Hold Shift to bypass
-# tmux and use the terminal's native selection.) Kept in one place so the attach,
-# new, and routine paths can't drift apart.
+# tmux and use the terminal's native selection.) `tuimux mouse off` on this
+# computer turns it off, for every session opened from here. Kept in one place
+# so the attach, new, and routine paths can't drift apart.
 tmux_opts() {
-  printf '%s' "set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; set -g mouse on \\; "
+  printf '%s' "set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; set -g mouse $(mouse_state) \\; "
 }
 
 # tmux commands that tint the status bar with the host's accent + a name label,
@@ -1675,47 +1677,54 @@ autostart() {
 # SERVER starts, so we also apply the change live to any running server.
 tmux_conf() { printf '%s' "${TUIMUX_TMUX_CONF:-$HOME/.tmux.conf}"; }
 
-mouse_snippet() {
-cat <<'SNIP'
+mouse_snippet() {   # $1 = on|off
+cat <<SNIP
 # >>> tuimux mouse >>>
-set -g mouse on
+set -g mouse ${1:-on}
 # <<< tuimux mouse <<<
 SNIP
 }
 
-# Machine-readable mouse state for the dashboard: prints "on" or "off".
-mouse_state() {
-  _block_present "$(tmux_conf)" '# >>> tuimux mouse >>>' && echo on || echo off
+# What the block in tmux's config says: "on", "off", or nothing when there is no
+# block (you never chose).
+mouse_choice() {
+  awk '/^# >>> tuimux mouse >>>/{s=1} s && $1=="set" && $3=="mouse"{print $4; exit} /^# <<< tuimux mouse <<</{s=0}' \
+    "$(tmux_conf)" 2>/dev/null
 }
 
-# `tuimux mouse on|off|status` — persist the setting in ~/.tmux.conf (so new tmux
+# Mouse mode in the sessions tuimux opens from this computer: prints "on" or "off".
+# On unless you turned it off — every open applies it (see tmux_opts), so an
+# explicit "off" has to be recorded, not just be the absence of "on".
+mouse_state() {
+  [ "$(mouse_choice)" = off ] && echo off || echo on
+}
+
+# `tuimux mouse on|off|status` — persist the choice in ~/.tmux.conf (so new tmux
 # servers pick it up) AND apply it to any running server now (so it takes effect
-# without restarting tmux). on: wheel scrolls the pane; off: back to the default.
+# without restarting tmux). on: wheel scrolls the pane; off: back to tmux's default.
 mouse() {
   local action="${1:-status}" conf; conf="$(tmux_conf)"
   case "$action" in
-    on)
-      if _block_present "$conf" '# >>> tuimux mouse >>>'; then
-        note "mouse already on ($conf) — nothing to do."
+    on|off)
+      if [ "$(mouse_choice)" = "$action" ]; then
+        note "mouse already $action ($conf) — nothing to do."
       else
-        _block_append "$conf" mouse_snippet || { err "failed to write $conf"; exit 1; }
-        note "mouse ON ($conf) — the wheel now scrolls the pane (hold Option to select text)."
-      fi
-      tmux set -g mouse on 2>/dev/null   # apply to the running server immediately
-      ;;
-    off)
-      if _block_present "$conf" '# >>> tuimux mouse >>>'; then
         _block_remove "$conf" '# >>> tuimux mouse >>>' '# <<< tuimux mouse <<<' \
-          || { err "failed to update $conf"; exit 1; }
-        note "mouse OFF ($conf)."
-      else
-        note "mouse already off — nothing to do."
+          && _block_append "$conf" mouse_snippet "$action" || { err "failed to write $conf"; exit 1; }
+        if [ "$action" = on ]; then
+          note "mouse ON ($conf) — the wheel now scrolls the pane (hold Option to select text)."
+        else
+          note "mouse OFF ($conf) — sessions tuimux opens leave the mouse to the terminal."
+        fi
       fi
-      tmux set -g mouse off 2>/dev/null
+      tmux set -g mouse "$action" 2>/dev/null   # apply to the running server immediately
       ;;
     status)
-      _block_present "$conf" '# >>> tuimux mouse >>>' \
-        && note "mouse: on ($conf)" || note "mouse: off ($conf)"
+      case "$(mouse_choice)" in
+        on)  note "mouse: on ($conf)" ;;
+        off) note "mouse: off ($conf)" ;;
+        *)   note "mouse: not set — on in the sessions tuimux opens (turn it off: tuimux mouse off)" ;;
+      esac
       ;;
     *) err "usage: tuimux mouse on|off|status"; exit 1 ;;
   esac
