@@ -7,6 +7,7 @@ import time
 
 from textual import work
 
+from .browser import FileBrowser
 from .hosts import (
     _ENV,
     ACTION_TIMEOUT,
@@ -177,6 +178,17 @@ class SessionActions:
                 ]
             )
             self._after_open()
+
+    def action_browse(self):
+        """Browse the files of the highlighted session's folder, or computer."""
+        m = self._cur()
+        if not m or not m.get("host") or m.get("consumer") or m["action"] == "none":
+            return
+        key = (m["host"], m.get("login", ""))
+        sessions = (self._results.get(key) or {}).get("sessions", [])
+        folder = next((s["dir"] for s in sessions if s["name"] == m["session"]), "~")
+        local = any(h[0] == m["host"] and h[1] for h in self._hosts)
+        self.push_screen(FileBrowser(*key, folder, local))
 
     def action_detach(self):
         """Detach every client from the highlighted session."""

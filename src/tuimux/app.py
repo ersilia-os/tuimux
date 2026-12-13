@@ -80,6 +80,7 @@ _SESSION_ACTIONS = {
     "rename",
     "detach",
     "fit",
+    "browse",
     "close",
     "awake",
     "login",
@@ -103,13 +104,14 @@ class Tuimux(
     COMMAND_PALETTE_BINDING = "p"  # open the command palette with p (not ctrl+p)
     CSS = APP_CSS
 
-    # Footer order: enter (shown by SessionTable) space w n d x / j v o u c r a q
+    # Footer order: enter (shown by SessionTable) space w n d f b x / j v o u c r a q
     BINDINGS = [
         Binding("space", "menu", "menu"),
         Binding("w", "window", "new window"),
         Binding("n", "rename", "rename"),
         Binding("d", "detach", "detach"),
         Binding("f", "fit", "fit size"),
+        Binding("b", "browse", "browse files"),
         Binding("x", "close", "close"),
         Binding("slash", "filter", "filter", key_display="/"),
         Binding("j", "next_waiting", "next waiting"),

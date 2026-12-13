@@ -24,7 +24,7 @@
 #   tuimux doctor             Check local deps + per-host reachability and remote tmux
 #   tuimux -h|--help          This help
 #
-# Everything else (open / rename / detach / fit size / close / keep-awake) lives in the
+# Everything else (open / rename / detach / fit size / browse files / close / keep-awake) lives in the
 # dashboard. This script is the engine it calls for discovery, probing, actions.
 #
 # Config (optional): ~/.config/tuimux/config  — see config.example for the full,
@@ -689,6 +689,33 @@ peek_pane() {
 # them, shared by the engine's own commands and `__remote` (which prints the
 # script so the dashboard can run it over its persistent per-host shell).
 # Unknown kinds print nothing and fail.
+
+# A path as the remote shell should see it: "~" and "~/x" expand to the remote
+# $HOME, anything else is quoted as it is.
+remote_path() {
+  case "${1:-}" in
+    ""|"~") printf '"$HOME"' ;;
+    "~/"*)  printf '"$HOME"/%s' "$(sh_quote "${1#\~/}")" ;;
+    *)      sh_quote "$1" ;;
+  esac
+}
+
+# The file browser's reads (after a `cd` / `f=` line from remote_script). They
+# answer "__ERR__ <why>" instead of failing, so the dashboard can say why.
+# ls: the folder's real path, then type|size|mtime|./name per entry (the name
+# last: it may hold a "|"). stat's flags differ between GNU and BSD (macOS).
+REMOTE_LS='printf "__DIR__ %s\n" "$(pwd -P)"
+if stat -c %s . >/dev/null 2>&1; then o=-c f="%F|%s|%Y|%n"; else o=-f f="%HT|%z|%m|%N"; fi
+find . -mindepth 1 -maxdepth 1 -exec stat -L "$o" "$f" {} + 2>/dev/null | head -n 5000'
+# head: the start of a text file, or __BIN__ when its first bytes hold a NUL.
+REMOTE_HEAD='[ -f "$f" ] && [ -r "$f" ] || { echo "__ERR__ cannot read this file"; exit 0; }
+a=$(head -c 8192 "$f" | wc -c); b=$(head -c 8192 "$f" | LC_ALL=C tr -d "\000" | wc -c)
+[ $a -eq $b ] || { echo __BIN__; exit 0; }
+head -c 65536 "$f" | head -n 200'
+# b64: a whole file as base64, the one encoding that survives a text channel.
+REMOTE_B64='[ -f "$f" ] && [ -r "$f" ] || { echo "__ERR__ cannot read this file"; exit 0; }
+base64 < "$f" 2>/dev/null || openssl base64 -in "$f"'
+
 remote_script() {
   local kind="${1:-}"; shift
   case "$kind" in
@@ -709,6 +736,10 @@ remote_script() {
     # "__EXIT__ <code>" line when it ran unattended
     outcome) printf 'd="$HOME/.cache/tuimux/routines"; [ -f "$d/%s.exit" ] && printf "__EXIT__ %%s\\n" "$(cat "$d/%s.exit")"; cat "$d/%s.outcome" 2>/dev/null; true' "${1:-}" "${1:-}" "${1:-}" ;;
     claude_check) claude_check_script ;;
+    # the file browser: list a folder, read the start of a file, fetch a file
+    ls)     printf 'cd %s 2>/dev/null || { echo "__ERR__ cannot open this folder"; exit 0; }\n%s' "$(remote_path "${1:-}")" "$REMOTE_LS" ;;
+    head)   printf 'f=%s\n%s' "$(remote_path "${1:-}")" "$REMOTE_HEAD" ;;
+    b64)    printf 'f=%s\n%s' "$(remote_path "${1:-}")" "$REMOTE_B64" ;;
     # the ssh options, one per line, so the dashboard's shells honour the config;
     # given a host, also what it takes to reach it when its name doesn't resolve
     sshopts) printf '%s\n' "${SSH_OPTS[@]}"; ssh_host_opts "${1:-}" ;;
