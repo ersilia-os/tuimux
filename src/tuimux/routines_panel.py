@@ -330,6 +330,17 @@ class RoutinesPanel:
         r = self._cur_routine()
         detail = self.query_one("#routine-detail", Static)
         here = self._cur_rmeta()
+        if r is None and here and here[0] == "host" and not self._routines:
+            detail.update(  # none anywhere yet: say what routines are
+                Text.assemble(
+                    ("No routines yet.", "bold"),
+                    "  Claude prompts that run on a schedule, each on one computer.\n",
+                    ("Press ", "dim"),
+                    ("n", f"bold {STEEL}"),
+                    (f" to add one on {here[1]}.", "dim"),
+                )
+            )
+            return
         if r is None and here and here[0] == "host":  # a computer's header row
             n = sum(1 for x in self._routines if x["host"] == here[1])
             detail.update(
