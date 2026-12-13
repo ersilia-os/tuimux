@@ -18,7 +18,7 @@
   - `sessions_view.py` — `_view`, the sessions table's view-model the tests exercise directly. `fleet.py` keeps hosts and probes fresh; `capacity.py` reads and formats each machine's CPU, RAM and GPU for its header row; `preview.py` mirrors the highlighted pane; `session_actions.py` holds the session keys; `session_filter.py` the `/` filter and the jump to waiting sessions.
   - `routines_panel.py`, `routine_cells.py`, `routine_actions.py` — the routines panel: rendering and scheduling, its pure cell/status helpers, and its keys. `routines.py` is the registry and run state.
   - `screens.py` — dialogs, the routine form, and the two `DataTable`s.
-  - `browser.py` — the file browser dialog (`b`). `files.py` reads a computer's folders and files for it, through the engine's `ls`, `head` and `b64` scripts on a shell of its own; `images.py` draws pictures: the Kitty graphics protocol where the terminal speaks it, half-blocks from a standard-library PNG decoder elsewhere.
+  - `browser.py` — the file browser dialog (`b`), with its list and filter box in `file_list.py` and its download and open keys in `transfers.py`. `files.py` reads a computer's folders and files for it (the engine's `ls`, `head` and `b64` scripts on a shell of its own) and runs downloads (`__download`). `picture.py` is the widget that shows a picture; `images.py` draws it (the Kitty graphics protocol where the terminal speaks it, half-blocks elsewhere; `sips` on macOS to convert, crop and resize); `png.py` reads PNG files with the standard library.
 - `config.example` — the authoritative list of `TUIMUX_*` settings. Keep it in sync when the engine gains or loses a setting.
 
 ## Deviations from the package standard

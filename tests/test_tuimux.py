@@ -3545,7 +3545,7 @@ def _test_png(width, height, pixels, alpha=False):
     import struct
     import zlib
 
-    from tuimux import images
+    from tuimux import png
 
     bpp = 4 if alpha else 3
     raw, prev = bytearray(), bytes(width * bpp)
@@ -3560,7 +3560,7 @@ def _test_png(width, height, pixels, alpha=False):
                 left,
                 prev[i],
                 (left + prev[i]) // 2,
-                images._paeth(left, prev[i], corner),
+                png._paeth(left, prev[i], corner),
             )[kind]
             raw.append((x - pred) & 255)
         prev = row
@@ -3571,7 +3571,7 @@ def _test_png(width, height, pixels, alpha=False):
 
     head = struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0)
     return (
-        images.PNG_SIG
+        png.PNG_SIG
         + chunk(b"IHDR", head)
         + chunk(b"IDAT", zlib.compress(bytes(raw)))
         + chunk(b"IEND", b"")
@@ -3581,24 +3581,29 @@ def _test_png(width, height, pixels, alpha=False):
 def test_png_decoder_undoes_every_filter_and_lays_alpha_over_white():
     import pytest
 
-    from tuimux import images
+    from tuimux import images, png
 
     rows = [
         bytes((x * 7 + y * 13 + c * 5) % 256 for x in range(6) for c in range(3))
         for y in range(10)
     ]
-    png = _test_png(6, 10, rows)
-    assert images.png_size(png) == (6, 10)
-    assert images.decode_png(png) == (6, 10, rows)
+    data = _test_png(6, 10, rows)
+    assert png.png_size(data) == (6, 10) and not png.has_alpha(data)
+    assert png.decode_png(data) == (6, 10, rows)
     # a transparent pixel shows white, an opaque one its own colour
-    rgba = [bytes((10, 20, 30, 0, 10, 20, 30, 255))]
-    assert images.decode_png(_test_png(2, 1, rgba, alpha=True))[2] == [
-        bytes((255, 255, 255, 10, 20, 30))
-    ]
+    rgba = _test_png(2, 1, [bytes((10, 20, 30, 0, 10, 20, 30, 255))], alpha=True)
+    assert png.has_alpha(rgba)
+    assert png.decode_png(rgba)[2] == [bytes((255, 255, 255, 10, 20, 30))]
     with pytest.raises(ValueError):
-        images.decode_png(b"not a png at all")
-    strips = images.block_strips(images.decode_png(png), 6, 5, 10, left=2)
+        png.decode_png(b"not a png at all")
+    whole = (0, 0, 6, 10)
+    strips = images.block_strips(png.decode_png(data), whole, 6, 5, 10, left=2)
     assert len(strips) == 5 and all(s.cell_length == 10 for s in strips)
+    # each cell half is the average of its area, not one pixel of it
+    flat = (3, 2, [bytes((0, 0, 0, 100, 100, 100, 200, 200, 200)), bytes(9)])
+    top = [s for s in images.block_strips(flat, (0, 0, 3, 2), 1, 1, 1)[0]][1]
+    assert top.style.color.triplet == (100, 100, 100)
+    assert top.style.bgcolor.triplet == (0, 0, 0)
 
 
 def test_pictures_are_sent_in_chunks_and_placed_with_placeholders():
@@ -3630,16 +3635,96 @@ def test_pictures_are_sent_in_chunks_and_placed_with_placeholders():
     assert images.fit(640, 400, 64, 30) == (64, 20)
     assert images.fit(400, 1600, 64, 30) == (15, 30)
     assert images.fit(10000, 10000, 999, 999) == (images.MAX_CELLS, 148)
+    # with the terminal's real cell size the box is exact, not "about 1:2"
+    assert images.fit(1600, 1000, 91, 36, cell=(16, 34)) == (91, 27)
+    # a transparent picture gets white cells behind it
+    white = [s for s in images.placeholder_strip(7, 0, 2, 2, white=True)][1]
+    assert white.style.bgcolor.triplet == (255, 255, 255)
 
 
-def test_browser_rows_and_which_files_are_pictures():
-    from tuimux import browser
+def test_browser_rows_sorting_and_filter():
+    from tuimux import file_list, files
 
-    assert browser._row(browser._UP).plain == "../"
-    assert browser._row(
-        {"name": "src", "dir": True, "size": 0, "mtime": 0}
-    ).plain.startswith("src/")
+    assert file_list._row(file_list.UP).plain == "../"
+    folder = {"name": "src", "dir": True, "size": 0, "mtime": 5}
+    assert file_list._row(folder).plain.startswith("src/")
     long = {"name": "x" * 60 + ".png", "dir": False, "size": 2048, "mtime": 0}
-    row = browser._row(long).plain
+    row = file_list._row(long).plain
     assert "2.0K" in row and len(row) < 50  # a long name is cut, not wrapped
-    assert browser._is_picture("Fig 1.PNG") and not browser._is_picture("notes.md")
+    assert file_list._is_picture("Fig 1.PNG") and not file_list._is_picture("notes.md")
+
+    def f(name, mtime):
+        return {"name": name, "dir": False, "size": 1, "mtime": mtime}
+
+    entries = [
+        f("b.png", 30),
+        f(".env", 99),
+        folder,
+        f("A.txt", 10),
+        f("fig 2.png", 20),
+    ]
+
+    def names(**how):
+        return [e["name"] for e in files.arrange(entries, **how)]
+
+    assert names() == ["src", "A.txt", "b.png", "fig 2.png"]  # folders first
+    assert names(hidden=True)[1] == ".env"
+    assert names(newest=True) == ["src", "b.png", "fig 2.png", "A.txt"]
+    assert names(needle="PNG fig") == ["fig 2.png"]  # every word, any case
+    assert names(needle="nothing") == []
+
+
+def test_zoomed_views_stay_on_the_picture():
+    from tuimux import file_list, images
+
+    assert images.view_rect(1600, 1000, 1, 0.5, 0.5) == (0, 0, 1600, 1000)
+    assert images.view_rect(1600, 1000, 2, 0.5, 0.5) == (400, 250, 800, 500)
+    assert images.view_rect(1600, 1000, 4, 0.0, 1.0) == (0, 750, 400, 250)  # clamped
+    # arrows move half a view, and stop at the edges
+    assert file_list.pan((2, 0.5, 0.5), 1, 0) == (2, 0.75, 0.5)
+    assert file_list.pan((2, 0.75, 0.5), 1, -1) == (2, 0.75, 0.25)
+    assert file_list.pan((2, 0.25, 0.25), -1, -1) == (2, 0.25, 0.25)
+    # zooming in near an edge pulls the centre back onto the picture
+    assert file_list.pan((8, 0.99, 0.5), 0, 0) == (8, 0.9375, 0.5)
+    # the view sent is never larger than the cells it fills need
+    assert images.render(b"data", (10, 10), (0, 0, 10, 10), (50, 50)) == b"data"
+
+
+def test_downloads_never_overwrite_and_leave_nothing_half_done():
+    from tuimux import files
+
+    def engine(*args):
+        return subprocess.run(
+            ["bash", hostmod.ENGINE, "__download", "me", "", *args],
+            capture_output=True,
+            env={**os.environ, "TUIMUX_SELF_HOST": "me"},  # this computer: no SSH
+        ).returncode
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, "there"), os.path.join(tmp, "here")
+        os.makedirs(os.path.join(src, "a dir", "deep"))
+        os.mkdir(dst)
+        with open(os.path.join(src, "it's raw.bin"), "wb") as f:
+            f.write(bytes(range(256)) * 50)
+        with open(os.path.join(src, "a dir", "deep", "x.txt"), "w") as f:
+            f.write("x")
+        # a name that is free, then taken, then taken by a download in flight
+        first = files.unique_path(dst, "it's raw.bin")
+        assert os.path.basename(first) == "it's raw.bin"
+        assert engine("file", os.path.join(src, "it's raw.bin"), first) == 0
+        with open(first, "rb") as f:
+            assert f.read() == bytes(range(256)) * 50
+        open(os.path.join(dst, "it's raw (1).bin.part"), "w").close()
+        assert (
+            os.path.basename(files.unique_path(dst, "it's raw.bin"))
+            == "it's raw (2).bin"
+        )
+        # a folder comes whole
+        folder = files.unique_path(dst, "a dir")
+        assert engine("dir", os.path.join(src, "a dir"), folder) == 0
+        assert os.path.isfile(os.path.join(folder, "deep", "x.txt"))
+        # a copy that fails leaves no file and no .part behind
+        gone = os.path.join(dst, "gone.txt")
+        assert engine("file", os.path.join(src, "missing"), gone) != 0
+        assert not os.path.exists(gone) and not os.path.exists(gone + ".part")
+        assert files.opened_path("box", "/home/u/a.png").endswith("/box/home/u/a.png")

@@ -1,13 +1,17 @@
-"""Reading a computer's files for the file browser: folders, text, whole files.
+"""A computer's files for the file browser: listing, reading, downloading.
 
 Every read is one of the engine's remote scripts (``ls``, ``head``, ``b64``) run
 on a shell of the browser's own (`Reader`), apart from the dashboard's probes:
-fetching a large picture never delays a probe of the same computer.
+fetching a large picture never delays a probe of the same computer. Downloads
+(`download`) are a process each, streamed by the engine's ``__download``.
 """
 
 import base64
 import binascii
+import os
 import posixpath
+import subprocess
+import tempfile
 import time
 from datetime import datetime
 
@@ -16,6 +20,10 @@ from . import hosts, remote
 LIST_TIMEOUT = 20
 FETCH_TIMEOUT = 120
 ERR = "__ERR__"
+LIST_LIMIT = 5000  # the engine's ``ls`` script stops there
+# A fetch larger than this is dropped, not waited for, once you've moved on.
+ABANDON_OVER_BYTES = 5_000_000
+OPENED = os.path.expanduser("~/.cache/tuimux/files")  # copies made to open a file
 
 
 def _parse_ls(out):
@@ -61,6 +69,120 @@ def _parse_ls(out):
     return path, entries, ""
 
 
+def arrange(entries, hidden=False, newest=False, needle=""):
+    """The entries a folder's list shows, in order.
+
+    Parameters
+    ----------
+    entries : list of dict
+        Everything in the folder (`_parse_ls`).
+    hidden : bool
+        Keep dotfiles.
+    newest : bool
+        Order by when each changed, latest first, instead of by name.
+    needle : str
+        Keep only names containing every word of it (case ignored).
+
+    Returns
+    -------
+    list of dict
+        Folders first either way.
+    """
+    words = needle.lower().split()
+    kept = [
+        e
+        for e in entries
+        if (hidden or not e["name"].startswith("."))
+        and all(w in e["name"].lower() for w in words)
+    ]
+    if newest:
+        kept.sort(key=lambda e: (not e["dir"], -e["mtime"], e["name"].lower()))
+    else:
+        kept.sort(key=lambda e: (not e["dir"], e["name"].lower(), e["name"]))
+    return kept
+
+
+def unique_path(folder, name):
+    """A path in `folder` for `name` that overwrites nothing.
+
+    ``plot.png`` becomes ``plot (1).png``, ``plot (2).png``… while the name, or
+    a download in progress under it (``.part``), exists.
+    """
+    stem, ext = os.path.splitext(name)
+    path, n = os.path.join(folder, name), 0
+    while os.path.lexists(path) or os.path.lexists(path + ".part"):
+        n += 1
+        path = os.path.join(folder, f"{stem} ({n}){ext}")
+    return path
+
+
+def downloads_dir():
+    """Where downloads go: ``TUIMUX_DOWNLOADS``, else ``~/Downloads``."""
+    return os.path.expanduser(hosts._setting("TUIMUX_DOWNLOADS", "~/Downloads"))
+
+
+def opened_path(host, path):
+    """Where the copy made to open ``host``'s `path` is kept."""
+    return os.path.join(OPENED, host, path.lstrip("/"))
+
+
+def _tree_bytes(path):
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for root, _, names in os.walk(path):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def download(host, login, is_dir, remote_path, local_path, progress=None):
+    """Copy a file or a folder from a computer to this one, and wait for it.
+
+    Parameters
+    ----------
+    host, login : str
+        The computer, and the SSH user to read as.
+    is_dir : bool
+        Whether `remote_path` is a folder.
+    remote_path, local_path : str
+        From where, to where. Nothing appears at `local_path` unless the whole
+        copy arrived.
+    progress : callable, optional
+        Called about twice a second with the bytes received so far.
+
+    Returns
+    -------
+    str
+        Empty on success, else why it failed.
+    """
+    os.makedirs(os.path.dirname(local_path), exist_ok=True)
+    kind = "dir" if is_dir else "file"
+    args = ["bash", hosts.ENGINE, "__download", host, login, kind]
+    with tempfile.TemporaryFile() as errs:
+        try:
+            proc = subprocess.Popen(
+                [*args, remote_path, local_path],
+                env=hosts._ENV,
+                stdout=subprocess.DEVNULL,
+                stderr=errs,
+            )
+        except OSError as e:
+            return str(e)
+        while proc.poll() is None:
+            time.sleep(0.5)
+            if progress is not None and os.path.lexists(local_path + ".part"):
+                progress(_tree_bytes(local_path + ".part"))
+        if proc.returncode == 0:
+            return ""
+        errs.seek(0)
+        lines = errs.read().decode(errors="replace").strip().splitlines()
+    return lines[-1] if lines else "the copy failed"
+
+
 def _size(n):
     """A file size in a few characters: ``512B``, ``4.2K``, ``13M``, ``1.1G``."""
     if n < 1024:
@@ -100,19 +222,35 @@ class Reader:
     def __init__(self, host, login, local):
         self.host, self.login, self.local = host, login, local
         self._shell = None
+        self._fetching = None  # (path, size) of the whole-file read in flight
+        self.abandoned = set()  # paths whose fetch `abandon` cut short
 
     def _run(self, kind, path, timeout):
         script = hosts._script(kind, path)
         if not script:
             return None
-        if self._shell is None:
+        shell = self._shell  # `abandon` may swap it out under us
+        if shell is None:
             argv = ["sh"]
             if not self.local:
                 opts = hosts._script("sshopts", self.host).split()
                 argv = remote.ssh_argv(self.host, self.login, opts)
-            self._shell = remote.HostShell(argv)
-        rc, out = self._shell.run(script, timeout)
+            shell = self._shell = remote.HostShell(argv)
+        rc, out = shell.run(script, timeout)
         return out if rc is not None else None
+
+    def abandon(self, path):
+        """Drop a large fetch still in flight for a file other than `path`.
+
+        The shell runs one read at a time: without this, the file you moved on
+        to would wait for the one you left. The next read opens a new shell.
+        """
+        busy = self._fetching
+        if busy and busy[0] != path and busy[1] > ABANDON_OVER_BYTES:
+            self.abandoned.add(busy[0])
+            shell, self._shell, self._fetching = self._shell, None, None
+            if shell is not None:
+                shell.shutdown()
 
     def list_dir(self, path):
         """List a folder: ``(path, entries, error)`` as `_parse_ls` returns."""
@@ -136,9 +274,21 @@ class Reader:
             return "binary", ""
         return "text", out
 
-    def fetch(self, path):
-        """A whole file's bytes, or None if it couldn't be read."""
-        out = self._run("b64", path, FETCH_TIMEOUT)
+    def fetch(self, path, size=0):
+        """A whole file's bytes, or None if it couldn't be read.
+
+        Parameters
+        ----------
+        path : str
+        size : int
+            Its size, so `abandon` knows whether it is worth dropping.
+        """
+        self._fetching = (path, size)
+        try:
+            out = self._run("b64", path, FETCH_TIMEOUT)
+        finally:
+            if self._fetching == (path, size):
+                self._fetching = None
         if out is None or out.startswith(ERR):
             return None
         try:

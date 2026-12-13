@@ -252,19 +252,24 @@ APP_CSS = """
     #menu-list > .option-list--option { padding: 0 1; }
     #menu-list > .option-list--option-highlighted { background: $primary 20%; }
     #files {
-        width: 92%; height: 92%; padding: 0 1;
+        width: 94%; height: 94%; padding: 0 1;
         background: $panel; border: round $foreground 20%;
-        border-title-color: $foreground; border-subtitle-color: $foreground 50%;
+        border-title-color: $foreground; border-subtitle-color: $warning;
     }
+    #files Footer { background: $panel; }
     #files-body { height: 1fr; }
-    #file-list {
-        width: 44; height: 1fr; border: none; background: $panel; padding: 0;
-    }
+    #files-left { width: 44; height: 1fr; }
+    #file-list { height: 1fr; border: none; background: $panel; padding: 0; }
     #file-list > .option-list--option-highlighted { background: $primary 20%; }
+    #file-filter-bar { height: 1; display: none; }
+    #file-filter-bar.-on { display: block; }
+    #file-filter-slash { width: 2; color: $foreground 50%; }
+    #file-filter { height: 1; border: none; padding: 0; background: $panel; }
     #file-view { width: 1fr; height: 1fr; padding: 0 1; }
+    #file-head { height: 1; margin-bottom: 1; }
     #file-scroll { height: 1fr; }
     #file-text { width: auto; height: auto; }
     #file-pic { width: 1fr; height: 1fr; }
-    #files.-full #file-list { display: none; }
+    #files.-full #files-left { display: none; }
     ModalScreen { align: center middle; background: $background 70%; }
 """

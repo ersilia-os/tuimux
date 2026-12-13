@@ -747,6 +747,24 @@ remote_script() {
   esac
 }
 
+# Copy a file or a folder from a host to this computer, for the file browser:
+# __download <host> <login> <file|dir> <remote> <local>. Streamed and binary-safe;
+# it lands as <local>.part and takes its name only once complete, so a transfer
+# that fails leaves nothing behind. A folder travels as a tar stream.
+download_path() {
+  local host="$1" login="$2" kind="$3" q dst="$5" part="$5.part" ok=0
+  q="$(remote_path "$4")"
+  rm -rf "$part"
+  if [ "$kind" = dir ]; then
+    mkdir -p "$part" && rssh_as "$login" "$host" "cd $q && tar -cf - ." | tar -xf - -C "$part" && ok=1
+  else
+    rssh_as "$login" "$host" "cat $q" > "$part" && ok=1
+  fi
+  if [ "$ok" = 1 ] && mv "$part" "$dst"; then return 0; fi
+  rm -rf "$part"
+  return 1
+}
+
 # ----- attach / new ----------------------------------------------------------
 # Run an action; when $4 = exec, replace the process (CLI). Otherwise return
 # control to the caller after the SSH session ends (TUI home loop).
@@ -2129,6 +2147,8 @@ case "${1:-}" in
   __read        ) shift; k="${1:-}" h="${2:-}" l="${3:-}"; shift 3; rssh_as "$l" "$h" "$(remote_script "$k" "$@")" ;;
   # start a routine (prompt on stdin): __launch <session> <folder> <name> <host> <login>
   __launch      ) shift; rssh_as "${5:-}" "${4:-}" "$(launch_script "$@")" ;;
+  # copy a file or folder here: __download <host> <login> <file|dir> <remote> <local>
+  __download    ) shift; download_path "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   __windows     ) list_windows ;;
   __selfwin     ) self_winid ;;
   __autoname    ) docker_name ;;

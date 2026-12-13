@@ -112,6 +112,9 @@
 # off: kitty | blocks | off.
 # TUIMUX_IMAGES=kitty
 
+# Where the file browser's download key (d) saves files and folders.
+# TUIMUX_DOWNLOADS=~/Downloads
+
 # Quiet window after a keypress before auto-refresh resumes (seconds) — keeps
 # navigation snappy by not repainting under your fingers.
 # TUIMUX_QUIET=1.2
