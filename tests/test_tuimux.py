@@ -3288,7 +3288,7 @@ def test_columns_fit_the_window_and_go_in_a_set_order():
         return [key for key, _, _ in theme.fit_columns(width, **kw)]
 
     every = [key for key, _, _, _ in theme.SESSION_COLUMNS]
-    for width in range(60, 240, 7):
+    for width in range(62, 240, 7):
         for who in (True, False):
             cols = theme.fit_columns(width, owner=who, user=who)
             assert sum(w + 2 for _, _, w in cols) <= width  # never wider
@@ -3298,8 +3298,8 @@ def test_columns_fit_the_window_and_go_in_a_set_order():
     assert "owner" not in keys(200, owner=False, user=False)
     # narrower: SSH USER and OWNER go first, CPU · RAM · GPU last
     assert keys(150) == [k for k in every if k != "user"]
-    assert keys(130) == ["name", "state", "folder", "tabs", "open", "capacity"]
-    assert keys(100) == ["name", "state", "folder", "open", "capacity"]
+    assert keys(122) == ["name", "state", "folder", "tabs", "open", "capacity"]
+    assert keys(110) == ["name", "state", "folder", "open", "capacity"]
     assert keys(85) == ["name", "state", "folder", "capacity"]
     assert keys(70) == ["name", "state", "folder"]
     # spare room goes to FOLDER and NAME, never past the window
@@ -3382,6 +3382,7 @@ def test_footer_is_short_and_help_lists_every_key():
     for key in (
         "enter",
         "space",
+        "tab",
         "n",
         "d",
         "x",
@@ -3397,6 +3398,13 @@ def test_footer_is_short_and_help_lists_every_key():
         assert key in listed
     # what moved into the menus is no longer a key
     assert not {"w", "f", "a", "u", "c", "m"} & set(bound)
+    # the tables move the keyboard between them, and say so in the footer
+    from tuimux import screens
+
+    for table in (screens.SessionTable, screens.RoutineTable):
+        assert any(b.key == "tab" and b.show for b in table.BINDINGS)
+    # everything in a frame starts on one column: its padding plus a cell's
+    assert "padding: 1 1 0 1;" in theme.APP_CSS
 
 
 def test_failed_unattended_run_is_kept_and_shown():

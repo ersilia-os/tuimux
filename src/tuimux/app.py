@@ -210,11 +210,24 @@ class Tuimux(
             and focused is self._rtable
         ):
             return False
+        if action == "to_panel":  # nowhere to go while the routines are hidden
+            return self._panel == "routines"
         if action == "next_waiting":  # offered only while something waits
             return any(m.get("state") == "waiting" for m in self.row_meta)
         if action == "filter_clear":  # escape only means something with a filter
             return bool(self._filter) or focused is not self._table
         return True
+
+    def action_to_panel(self, panel, across=False):
+        """Move the keyboard to the sessions, or to the routines.
+
+        `across`: an arrow key carried you over the edge, so land on the row
+        next to it (the first routine, the last session); otherwise each
+        table keeps the row you left it on."""
+        table = self._rtable if panel == "routines" else self._table
+        if across and table.row_count:
+            table.move_cursor(row=0 if panel == "routines" else table.row_count - 1)
+        table.focus()
 
     def on_descendant_focus(self, event):
         """Point the preview and the footer at the table you moved into."""
@@ -272,6 +285,7 @@ class Tuimux(
         with Vertical(id="table-wrap") as w:
             w.border_title = TITLE
             yield SessionTable(
+                header_height=2,  # an empty line under the column headers
                 cursor_type="row",
                 zebra_stripes=False,
                 cursor_foreground_priority="renderable",
@@ -284,6 +298,7 @@ class Tuimux(
         with Vertical(id="routines-wrap") as w:
             w.border_title = "routines"
             yield RoutineTable(
+                header_height=2,
                 cursor_type="row",
                 zebra_stripes=False,
                 cursor_foreground_priority="renderable",
@@ -352,8 +367,11 @@ class Tuimux(
         # frame (the clock ticks: called every second with nothing new to say)
         if who is not None:
             self.sub_title = who
-        parts = [TITLE, self.sub_title, time.strftime("%H:%M:%S")]
-        title = "  ·  ".join(p for p in parts if p)
+        # the name stays bold; who and when sit quietly after it
+        rest = "".join(
+            f"  ·  {p}" for p in (self.sub_title, time.strftime("%H:%M:%S")) if p
+        )
+        title = f"{TITLE}[not bold dim]{rest}[/]"
         # the frame is on the dashboard's own screen, whatever dialog is up
         self.screen_stack[0].query_one("#table-wrap").border_title = title
 

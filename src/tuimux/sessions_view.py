@@ -41,7 +41,8 @@ def _offline_row(dead, hdr, lastseen, ident):
         dead,
         name=hdr("offline", "dim"),
         state=(("offline", "dim italic"),),
-        folder=((f"last seen {lastseen}", "dim"),) if lastseen else (),
+        # tailscale's own words can run on ("3m ago, tx 8736 rx 0")
+        folder=((f"last seen {lastseen.split(',')[0]}", "dim"),) if lastseen else (),
         **ident,
     )
 

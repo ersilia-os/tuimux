@@ -42,9 +42,11 @@ THEME = Theme(
 # key, header, the width it would like, the least it can do with
 SESSION_COLUMNS = (
     ("name", "NAME", 26, 22),
-    ("state", "STATE", 14, 14),  # fits "online · relay" and the animated "running…"
+    # fits "online · relay", the animated "running…" and, in the routines
+    # table, a schedule like "monthly 2 09:00"
+    ("state", "STATE", 15, 15),
     ("uptime", "UPTIME", 6, 6),
-    ("folder", "FOLDER", 22, 14),
+    ("folder", "FOLDER", 22, 18),
     ("tabs", "TABS", 13, 13),
     ("open", "OPEN IN", 20, 20),
     ("owner", "OWNER", 10, 10),
@@ -53,32 +55,12 @@ SESSION_COLUMNS = (
 )
 # column key → the width it would like
 SESSION_WIDTHS = {key: width for key, _, width, _ in SESSION_COLUMNS}
-# In a window too narrow for every column at its width, these give way one by
-# one until the rest fits: a column is squeezed to its least width, or goes.
-# NAME, STATE and FOLDER always stay; CPU · RAM · GPU is the last to go.
-_GIVE_WAY = (
-    ("squeeze", "folder"),
-    ("squeeze", "name"),
-    ("drop", "user"),
-    ("drop", "owner"),
-    ("drop", "uptime"),
-    ("squeeze", "capacity"),  # the GPU's model, then the GPU, is left out
-    ("drop", "tabs"),
-    ("drop", "open"),
-    ("drop", "capacity"),
-)
-# Room to spare is handed out in this order, each column up to the width given:
-# first what was squeezed gets its width back, a little each so that no column
-# stays starved beside a roomy one, then FOLDER and NAME grow.
-_GROW = (
-    ("folder", 18),
-    ("capacity", 28),  # room for the GPU again, without its model
-    ("folder", 22),
-    ("name", 26),
-    ("capacity", 34),
-    ("folder", 44),
-    ("name", 34),
-)
+# In a window too narrow for every column at its least width, these go, the
+# first one first. NAME, STATE and FOLDER always stay; CPU · RAM · GPU is the
+# last to go (at its least width it leaves the GPU out).
+_DROP_ORDER = ("user", "owner", "uptime", "tabs", "open", "capacity")
+# Room to spare is handed out in this order, each column up to the width given.
+_GROW = (("name", 26), ("folder", 22), ("capacity", 34), ("folder", 44), ("name", 34))
 
 
 def fit_columns(width, owner=True, user=True):
@@ -99,19 +81,15 @@ def fit_columns(width, owner=True, user=True):
         takes its width plus two characters of padding.
     """
     skip = {k for k, on in (("owner", owner), ("user", user)) if not on}
-    least = {key: low for key, _, _, low in SESSION_COLUMNS}
-    widths = {key: w for key, _, w, _ in SESSION_COLUMNS if key not in skip}
+    widths = {key: low for key, _, _, low in SESSION_COLUMNS if key not in skip}
 
     def taken():
         return sum(w + 2 for w in widths.values())
 
-    for how, key in _GIVE_WAY:
+    for key in _DROP_ORDER:
         if taken() <= width:
             break
-        if key in widths and how == "squeeze":
-            widths[key] = least[key]
-        else:
-            widths.pop(key, None)
+        widths.pop(key, None)
     spare = max(0, width - taken())
     for key, top in _GROW:
         if key in widths and spare > 0:
@@ -242,7 +220,13 @@ APP_CSS = """
     Screen { background: $surface; }
     /* Every panel sits on one grid: the same margins, padding, frame and title
        placement, so their columns line up. Frames are quiet grey; only the
-       focused panel's frame takes the accent. */
+       focused panel's frame takes the accent.
+       One left edge for everything: a frame's title starts three columns in
+       from its border, and so does all text inside it (padding 1 plus a table
+       cell's own padding of 1; text that isn't in a table gets padding 2) and
+       the footer under it. An empty line sits under each frame's title, and
+       one under each table's column headers; a short window (.-short) drops
+       the first so no row is lost. */
     #table-wrap, #preview, #routines-wrap {
         border: round $foreground 12%;
         border-title-color: $foreground 55%;
@@ -250,12 +234,17 @@ APP_CSS = """
         border-title-align: left;
         border-subtitle-color: $text-muted;
         border-subtitle-align: right;
-        padding: 0 2 0 2;
+        padding: 1 1 0 1;
         margin: 0 2 1 2;
     }
     #table-wrap { height: 3fr; margin: 1 2 1 2; }
     #preview, #routines-wrap { height: 2fr; }
-    #preview { background: $surface; color: $text; overflow: hidden; }
+    #preview {
+        background: $surface; color: $text; overflow: hidden; padding: 1 2 0 2;
+    }
+    Screen.-short #table-wrap, Screen.-short #routines-wrap { padding: 0 1 0 1; }
+    Screen.-short #preview { padding: 0 2 0 2; }
+    Screen > Footer { padding: 0 5 0 4; }
     #table-wrap:focus-within, #routines-wrap:focus-within {
         border: round $primary 70%;
         border-title-color: $foreground;
@@ -282,7 +271,7 @@ APP_CSS = """
     DataTable > .datatable--hover { background: transparent; }
     /* The `/` filter: one flat line under the sessions table, shown only while
        you type in it or a filter is set. */
-    #filter-bar { height: 1; display: none; }
+    #filter-bar { height: 1; display: none; padding: 0 1; }
     #filter-bar.-on { display: block; }
     #filter-slash { width: 2; color: $primary; text-style: bold; }
     #filter, #filter:focus {
@@ -327,43 +316,42 @@ APP_CSS = """
         margin-top: 1; padding: 1 0 0 0; border-top: solid $foreground 10%;
         width: 1fr;
     }
-    #dialog {
-        width: 56; height: auto; padding: 1 2; margin: 1;
+    /* Dialogs are alike: one frame, one padding, a bold title on the left
+       with an empty line under it, and options that start under the title. */
+    #dialog, #help {
+        height: auto; padding: 1 3; margin: 1;
         background: $panel; border: round $foreground 20%;
     }
-    #dialog-msg { width: 1fr; padding: 0 0 1 0; content-align: center middle; }
-    #dialog-input { margin-top: 1; }
+    #dialog { width: 60; }
+    #dialog-msg { width: 1fr; padding: 0 0 1 0; text-style: bold; }
+    #dialog-input { margin: 0 0 1 0; }
     #menu-list {
         height: auto; max-height: 14; border: none;
         background: $panel; padding: 0;
     }
-    #menu-list > .option-list--option { padding: 0 1; }
+    #menu-list > .option-list--option { padding: 0; }
     #menu-list > .option-list--option-highlighted { background: $primary 20%; }
     #files {
-        width: 94%; height: 94%; padding: 0 1;
+        width: 94%; height: 94%; padding: 1 1 0 1;
         background: $panel; border: round $foreground 20%;
         border-title-color: $foreground; border-subtitle-color: $warning;
     }
     #files Footer { background: $panel; }
-    #files-body { height: 1fr; }
+    #files-body { height: 1fr; padding: 0 1 1 1; }
     #files-left { width: 46; height: 1fr; }
-    #file-columns { height: 1; }
+    #file-columns { height: 1; margin-bottom: 1; }
     #file-list { height: 1fr; border: none; background: $panel; padding: 0; }
     #file-list > .option-list--option-highlighted { background: $primary 20%; }
     #file-filter-bar { height: 1; display: none; }
     #file-filter-bar.-on { display: block; }
     #file-filter-slash { width: 2; color: $foreground 50%; }
     #file-filter { height: 1; border: none; padding: 0; background: $panel; }
-    #file-view { width: 1fr; height: 1fr; padding: 0 1; }
+    #file-view { width: 1fr; height: 1fr; padding: 0 0 0 2; }
     #file-head { height: 1; margin-bottom: 1; }
     #file-scroll { height: 1fr; }
     #file-text { width: auto; height: auto; }
     #file-text.-wrap { width: 100%; }
-    #help {
-        width: auto; max-width: 90%; height: auto; max-height: 90%;
-        padding: 1 3; background: $panel; border: round $foreground 20%;
-        overflow-y: auto;
-    }
+    #help { width: auto; max-width: 90%; max-height: 90%; overflow-y: auto; }
     #file-pic { width: 1fr; height: 1fr; }
     #files.-full #files-left { display: none; }
     ModalScreen { align: center middle; background: $background 70%; }

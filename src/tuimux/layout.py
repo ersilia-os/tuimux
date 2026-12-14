@@ -2,6 +2,7 @@
 
 from .theme import _COLS, ROUTINE_COLUMNS, SESSION_WIDTHS, fit_columns, routine_columns
 
+SHORT = 30  # rows: below this, frames lose the empty line under their title
 _OWNER, _USER = _COLS.index("owner"), _COLS.index("user")
 _ROUTINE_KEYS = [key for key, _, _ in ROUTINE_COLUMNS]
 
@@ -54,5 +55,7 @@ class Layout:
             table.add_column(header, key=key, width=width)
 
     def on_resize(self, event):
-        """Fit the columns to the new window size."""
+        """Fit the columns, and the spacing, to the new window size."""
+        # a short window gives its empty lines back to the rows
+        self.screen_stack[0].set_class(event.size.height < SHORT, "-short")
         self._request_render()
