@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.6.0 — 2026-12-14
+
+- **A file browser.** `b` on a session or a computer walks its folders inside tuimux. Text, Markdown, CSV and JSON preview beside the list; pictures show at full resolution in Ghostty and Kitty (also inside tmux) and as a coarse drawing elsewhere. A picture on another computer shows blurred at once and then sharpens, because that computer makes the small copies itself. `d` downloads a file or folder, `o` opens it in its app, `c` copies its path, `t` starts a session in the folder, `space` is a quick look, and `?` lists every key. (#47)
+- **A table that fits the window.** Columns give way in a set order as the window narrows. `STATUS` and `STATE` are one `STATE` column, `OPEN IN` uses plain words (`this window`, `another window`, `elsewhere`, `in background`), and `online · relay` marks a computer reached through a slow Tailscale relay. (#48)
+- **Fewer keys, and a help screen.** The footer shows the main keys and `?` lists them all. `w`, `f`, `a`, `u`, `c` and `m` are no longer keys: what they did is in the menus, and `space` on a computer's row now opens a menu too (files, new session, keep awake, SSH user, Tailscale console). `tab` and the arrows move between the sessions and the routines. (#48)
+- **A calmer look.** Everything starts on one column, each frame has room under its title and its column headers, and dialogs look alike. The header bar is gone; the clock is on the frame. (#48)
+- **Unattended routines keep their session.** It no longer closes itself when Claude finishes: `enter` opens it at any time, and THIS RUN reads `done 09:12 ✓ · open`. The next run replaces it. (#49)
+- **Unattended routines wait for the network.** A run that starts with no network (a sleeping laptop wakes briefly now and then) waits for it, a run cut by a network drop is tried again up to three times, and a Mac stays awake while Claude works. (#52)
+- **Routines on every computer you see.** The routines panel lists the same computers as the sessions table, yours or everyone's after `o`, so `n` on a computer adds a routine there. (#46, #51)
+- **Tailscale logged out or stopped is said.** The frame says so, instead of showing this computer alone. (#50)
+
 ## v0.5.5 — 2026-12-05
 
 - **Ghostty tabs open without keystrokes on macOS.** With a Ghostty that can be scripted (1.4 has it), tuimux asks Ghostty to open the tab or window with the session's command, instead of pressing Cmd-T and typing. Nothing is typed into a shell or its history, there is no timing delay, and session names with spaces work. The tab closes itself when the session ends. An older Ghostty keeps the previous behaviour. (#44)
