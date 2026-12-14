@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # 77 reads the SPDX licence below
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,9 +8,22 @@ version = "0.6.0"
 description = "A terminal dashboard to open, reach, and keep-awake tmux sessions across your Tailscale tailnet."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [{ name = "Ersilia Open Source Initiative" }]
 keywords = ["tmux", "tailscale", "ssh", "terminal", "tui", "textual"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Terminals",
+]
 dependencies = ["textual==8.2.8", "rich==15.0.0"]
 
 [project.optional-dependencies]
@@ -21,6 +34,8 @@ tuimux = "tuimux.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ersilia-os/tuimux"
+Changelog = "https://github.com/ersilia-os/tuimux/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ersilia-os/tuimux/issues"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
