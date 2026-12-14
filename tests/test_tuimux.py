@@ -3191,7 +3191,9 @@ def test_unattended_routine_runs_claude_in_print_mode_and_stays_open():
     assert "--allowedTools 'Read,Bash(gh *)'" in out
     assert "Never ask the user anything" in out
     assert "Done with" not in out  # unattended never asks "done?"
-    assert 'echo $? > "$d/t.exit"' in out
+    # the exit file is written last: it is what says the run has ended
+    assert out.index('> "$d/t.exit"') > out.index("claude -p")
+    assert "caffeinate -i" in out  # a Mac stays awake while claude works
 
 
 def test_outcome_read_carries_an_unattended_runs_exit_code():
@@ -3479,6 +3481,64 @@ def test_unattended_launch_replaces_a_finished_session_only():
         open(os.path.join(d, ".cache/tuimux/routines/t.exit"), "w").write("0\n")
         out, calls = launch()  # finished: its session is closed first
         assert "kill-session -t =routine-t" in calls
+
+
+def test_unattended_run_waits_for_the_network_and_tries_again():
+    script = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"source {hostmod.ENGINE} __login >/dev/null 2>&1; unattended_run t ''",
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "TUIMUX_CONFIG": "/dev/null"},
+    ).stdout
+    with tempfile.TemporaryDirectory() as d:
+        cache = os.path.join(d, ".cache/tuimux/routines")
+        os.makedirs(cache)
+        open(os.path.join(cache, "t.prompt"), "w").write("hello")
+        stubs = {
+            # the network is there once this stand-in has been asked twice
+            "curl": 'echo x >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -ge "${ONLINE_AT:-1}" ]',
+            # claude fails for want of network until its FAIL_TIMES-th call
+            "claude": 'echo x >> "$HOME/calls"\n'
+            'if [ "$(wc -l < "$HOME/calls")" -lt "${FAIL_TIMES:-0}" ]; then\n'
+            '  echo "API Error: Can\'t reach the API server (ENOTFOUND)"; exit 1\nfi\n'
+            'echo "3 emails triaged"; exit "${LAST_EXIT:-0}"',
+        }
+        for name, body in stubs.items():
+            path = os.path.join(d, name)
+            open(path, "w").write("#!/bin/sh\n" + body.replace("\\n", "\n") + "\n")
+            os.chmod(path, 0o755)
+
+        def run(**env):
+            for f in ("asked", "calls"):
+                if os.path.exists(os.path.join(d, f)):
+                    os.remove(os.path.join(d, f))
+            base = {"HOME": d, "PATH": f"{d}:/usr/bin:/bin", "TUIMUX_NET_EVERY": "0"}
+            out = subprocess.run(
+                ["sh", "-c", script],
+                capture_output=True,
+                text=True,
+                env={**base, **env},
+            ).stdout
+            calls = os.path.join(d, "calls")
+            n = len(open(calls).readlines()) if os.path.exists(calls) else 0
+            return out, open(os.path.join(cache, "t.exit")).read().strip(), n
+
+        out, code, calls = run(ONLINE_AT="3")  # no network at first
+        assert "waiting for it" in out and "network is back" in out
+        assert (code, calls) == ("0", 1) and "3 emails triaged" in out
+        out, code, calls = run(FAIL_TIMES="3")  # drops twice, then holds
+        assert (code, calls) == ("0", 3) and "trying again (3 of 3)" in out
+        out, code, calls = run(FAIL_TIMES="9")  # never holds: three tries, then failed
+        assert (code, calls) == ("1", 3)
+        out, code, calls = run(LAST_EXIT="2")  # another kind of failure: no retry
+        assert (code, calls) == ("2", 1)
+        out, code, calls = run(ONLINE_AT="99", TUIMUX_NET_TRIES="2")  # never online
+        assert (code, calls) == ("1", 0) and "gave up" in out
+        assert "gave up" in open(os.path.join(cache, "t.outcome")).read()
 
 
 def test_unattended_run_that_ended_shows_done_and_stays_open():
