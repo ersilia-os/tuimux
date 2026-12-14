@@ -216,7 +216,9 @@ class RoutinesPanel:
         # t.parent is the panel: a direct handle that works whichever screen is up
         t.parent.border_subtitle = _routine_summary(len(self._routines), pending)
         rows, meta = [], []
-        for host, group in _routine_groups(self._routines, self._hosts):
+        # the same computers as the sessions table: yours, or everyone's under o
+        # (a routine on a computer that isn't shown still is, after them)
+        for host, group in _routine_groups(self._routines, self._visible_hosts()):
             rows.append(self._host_header_row(host))
             meta.append(("host", host))
             for r in group:

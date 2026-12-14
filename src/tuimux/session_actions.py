@@ -319,7 +319,7 @@ class SessionActions:
         # makes the toggle instant.
         self._scope = "org" if self._scope == "mine" else "mine"
         self.notify(
-            "showing all devices" if self._scope == "org" else "my machines",
+            "everyone's computers" if self._scope == "org" else "your computers",
             timeout=2,
         )
         self._request_render()
