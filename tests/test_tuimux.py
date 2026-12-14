@@ -3516,6 +3516,27 @@ def test_unattended_run_that_ended_shows_done_and_stays_open():
     assert started == ["lit"]
 
 
+def test_routines_list_the_same_computers_as_the_sessions():
+    mine = ("mine", False, "offline", "2h ago", "compute", "me", "", False, "", "u")
+    theirs = ("theirs", False, "online", "", "compute", "arnau", "", True, "", "u")
+    shared = ("shared", False, "online", "", "compute", "arnau", "", True, "", "u")
+    me = ("me", True, "online", "", "compute", "me", "", True, "", "u")
+    a = app.Tuimux()
+    a._hosts = [me, mine, theirs, shared]
+    a._results = {("shared", "u"): {"reachable": True, "sessions": []}}
+    names = lambda: [h[0] for h in a._visible_hosts()]  # noqa: E731
+    # yours (even when off) and what you can use; not a teammate's you can't
+    assert names() == ["me", "mine", "shared"]
+    a._scope = "org"
+    assert names() == ["me", "mine", "theirs", "shared"]
+    # a routine on a computer that isn't shown is still listed, last
+    a._scope = "mine"
+    groups = routine_cells._routine_groups(
+        [{**_routine(), "host": "theirs"}], a._visible_hosts()
+    )
+    assert [h for h, _ in groups] == ["me", "mine", "shared", "theirs"]
+
+
 # ---- capacity: each computer's CPU, RAM and GPU on its header row ----------
 _LINUX_CAPACITY = """CPU|16|5.60
 MEM|41984|65536

@@ -187,6 +187,24 @@ class SessionsView:
         rows.extend(bottom)
         return rows
 
+    def _host_usable(self, h):
+        """Whether you can attach right now: this machine, or a box whose SSH
+        probe came back OK (busy counts — it answered, just slowly)."""
+        info = self._results.get((h[0], h[9] if len(h) > 9 else ""))
+        return h[1] or bool(info and (info.get("reachable") or info.get("busy")))
+
+    def _visible_hosts(self):
+        """The host rows both panels show: yours and those you can use, or
+        every one in the org view (``o``)."""
+        if self._scope == "org":
+            return list(self._hosts)
+        my_owner = next((h[5] for h in self._hosts if h[1] and len(h) > 5), "")
+        return [
+            h
+            for h in self._hosts
+            if (h[5] if len(h) > 5 else "") == my_owner or self._host_usable(h)
+        ]
+
     def _host_rows(self, h, my_owner):
         """One machine's rows: ``(shown, rows)``, or None when it's hidden.
 
@@ -207,9 +225,7 @@ class SessionsView:
         info = self._results.get(key)
         consumer = kind == "consumer"
         mine = owner == my_owner
-        # "usable" = you can attach right now: this machine, or a box whose SSH
-        # probe came back OK (busy counts — it answered, just slowly).
-        usable = is_local or bool(info and (info.get("reachable") or info.get("busy")))
+        usable = self._host_usable(h)  # you can attach right now
         # Shown by default: everything that's yours (incl. your phone, offline
         # boxes) plus any box you can actually reach. Everything else — other
         # people's machines you can't use — appears only under "o" (org view),
