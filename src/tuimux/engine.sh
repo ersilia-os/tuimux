@@ -24,7 +24,7 @@
 #   tuimux doctor             Check local deps + per-host reachability and remote tmux
 #   tuimux -h|--help          This help
 #
-# Everything else (open / rename / detach / fit size / close / keep-awake) lives in the
+# Everything else (open / rename / detach / fit size / browse files / close / keep-awake) lives in the
 # dashboard. This script is the engine it calls for discovery, probing, actions.
 #
 # Config (optional): ~/.config/tuimux/config  — see config.example for the full,
@@ -689,6 +689,93 @@ peek_pane() {
 # them, shared by the engine's own commands and `__remote` (which prints the
 # script so the dashboard can run it over its persistent per-host shell).
 # Unknown kinds print nothing and fail.
+
+# A path as the remote shell should see it: "~" and "~/x" expand to the remote
+# $HOME, anything else is quoted as it is.
+remote_path() {
+  case "${1:-}" in
+    ""|"~") printf '"$HOME"' ;;
+    "~/"*)  printf '"$HOME"/%s' "$(sh_quote "${1#\~/}")" ;;
+    *)      sh_quote "$1" ;;
+  esac
+}
+
+# The file browser's reads (after a `cd` / `f=` line from remote_script). They
+# answer "__ERR__ <why>" instead of failing, so the dashboard can say why.
+# ls: the folder's real path, then type|size|mtime|./name per entry (the name
+# last: it may hold a "|"). stat's flags differ between GNU and BSD (macOS).
+REMOTE_LS='printf "__DIR__ %s\n" "$(pwd -P)"
+if stat -c %s . >/dev/null 2>&1; then o=-c f="%F|%s|%Y|%n"; else o=-f f="%HT|%z|%m|%N"; fi
+find . -mindepth 1 -maxdepth 1 -exec stat -L "$o" "$f" {} + 2>/dev/null | head -n 5000'
+# head: the start of a text file, or __BIN__ when its first bytes hold a NUL.
+REMOTE_HEAD='[ -f "$f" ] && [ -r "$f" ] || { echo "__ERR__ cannot read this file"; exit 0; }
+a=$(head -c 8192 "$f" | wc -c); b=$(head -c 8192 "$f" | LC_ALL=C tr -d "\000" | wc -c)
+[ $a -eq $b ] || { echo __BIN__; exit 0; }
+head -c 65536 "$f" | head -n 200'
+# b64: a whole file as base64, the one encoding that survives a text channel.
+REMOTE_B64='[ -f "$f" ] && [ -r "$f" ] || { echo "__ERR__ cannot read this file"; exit 0; }
+base64 < "$f" 2>/dev/null || openssl base64 -in "$f"'
+# thumb: a picture no larger than $m pixels, made on the remote so that only a
+# small file crosses a slow link. Prints "__DIM__ <width> <height>" (the
+# original's) and the copy as base64: a PNG, or with q=best a JPEG when that is
+# smaller and the picture has no transparency to lose (a photo; a plot stays
+# PNG). It tries sips (macOS), then Python with Pillow, then ImageMagick;
+# "__NOTHUMB__ tool" says the computer has none of them, "__NOTHUMB__ file"
+# that they couldn't read this file.
+REMOTE_THUMB=$(cat <<'TUIMUX_THUMB'
+[ -f "$f" ] && [ -r "$f" ] || { echo "__ERR__ cannot read this file"; exit 0; }
+t=$(mktemp "${TMPDIR:-/tmp}/tuimux-thumb.XXXXXX") || { echo "__NOTHUMB__ tool"; exit 0; }
+o="$t.png"; j="$t.jpg"; trap 'rm -f "$t" "$o" "$j"' EXIT
+tool= dim=
+if command -v sips >/dev/null 2>&1; then
+  tool=1
+  dim=$(sips -g pixelWidth -g pixelHeight "$f" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{if (w+0 > 0 && h+0 > 0) print w, h}')
+  if [ -n "$dim" ]; then
+    # -Z would enlarge a smaller picture, so only shrink
+    if [ "${dim% *}" -gt "$m" ] || [ "${dim#* }" -gt "$m" ]; then z="-Z $m"; else z=; fi
+    sips $z -s format png "$f" --out "$o" >/dev/null 2>&1 || dim=
+    if [ -n "$dim" ] && [ "$q" = best ] && sips -g hasAlpha "$f" 2>/dev/null | grep -q "hasAlpha: no"; then
+      sips $z -s format jpeg -s formatOptions 90 "$f" --out "$j" >/dev/null 2>&1
+    fi
+  fi
+fi
+if [ -z "$dim" ]; then
+  for p in python3 "$HOME/miniconda3/bin/python" "$HOME/miniforge3/bin/python" "$HOME/anaconda3/bin/python"; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -c "import PIL" 2>/dev/null || continue
+    tool=1
+    dim=$("$p" -c '
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1])
+print(im.width, im.height)
+im.thumbnail((int(sys.argv[3]),) * 2)
+if im.mode not in ("RGB", "RGBA", "L", "LA", "P"):
+    im = im.convert("RGBA")
+im.save(sys.argv[2], "PNG")
+if sys.argv[5] == "best" and im.mode in ("RGB", "L") and "transparency" not in im.info:
+    im.save(sys.argv[4], "JPEG", quality=90)
+' "$f" "$o" "$m" "$j" "$q" 2>/dev/null) || dim=
+    break
+  done
+fi
+if [ -z "$dim" ]; then
+  for c in magick convert; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    tool=1
+    dim=$("$c" "$f[0]" -format "%w %h" -write info:- -thumbnail "${m}x${m}>" "png:$o" 2>/dev/null) || dim=
+    break
+  done
+fi
+if [ -z "$dim" ] || [ ! -s "$o" ]; then
+  if [ -n "$tool" ]; then echo "__NOTHUMB__ file"; else echo "__NOTHUMB__ tool"; fi
+  exit 0
+fi
+s="$o"; if [ -s "$j" ] && [ "$(wc -c < "$j")" -lt "$(wc -c < "$o")" ]; then s="$j"; fi
+echo "__DIM__ $dim"
+base64 < "$s" 2>/dev/null || openssl base64 -in "$s"
+TUIMUX_THUMB
+)
+
 remote_script() {
   local kind="${1:-}"; shift
   case "$kind" in
@@ -709,6 +796,11 @@ remote_script() {
     # "__EXIT__ <code>" line when it ran unattended
     outcome) printf 'd="$HOME/.cache/tuimux/routines"; [ -f "$d/%s.exit" ] && printf "__EXIT__ %%s\\n" "$(cat "$d/%s.exit")"; cat "$d/%s.outcome" 2>/dev/null; true' "${1:-}" "${1:-}" "${1:-}" ;;
     claude_check) claude_check_script ;;
+    # the file browser: list a folder, read the start of a file, fetch a file
+    ls)     printf 'cd %s 2>/dev/null || { echo "__ERR__ cannot open this folder"; exit 0; }\n%s' "$(remote_path "${1:-}")" "$REMOTE_LS" ;;
+    head)   printf 'f=%s\n%s' "$(remote_path "${1:-}")" "$REMOTE_HEAD" ;;
+    b64)    printf 'f=%s\n%s' "$(remote_path "${1:-}")" "$REMOTE_B64" ;;
+    thumb)  printf 'f=%s\nm=%d\nq=%s\n%s' "$(remote_path "${1:-}")" "${2:-480}" "$([ "${3:-}" = best ] && echo best || echo png)" "$REMOTE_THUMB" ;;
     # the ssh options, one per line, so the dashboard's shells honour the config;
     # given a host, also what it takes to reach it when its name doesn't resolve
     sshopts) printf '%s\n' "${SSH_OPTS[@]}"; ssh_host_opts "${1:-}" ;;
@@ -716,18 +808,38 @@ remote_script() {
   esac
 }
 
+# Copy a file or a folder from a host to this computer, for the file browser:
+# __download <host> <login> <file|dir> <remote> <local>. Streamed and binary-safe;
+# it lands as <local>.part and takes its name only once complete, so a transfer
+# that fails leaves nothing behind. A folder travels as a tar stream.
+download_path() {
+  local host="$1" login="$2" kind="$3" q dst="$5" part="$5.part" ok=0
+  q="$(remote_path "$4")"
+  rm -rf "$part"
+  if [ "$kind" = dir ]; then
+    mkdir -p "$part" && rssh_as "$login" "$host" "cd $q && tar -cf - ." | tar -xf - -C "$part" && ok=1
+  else
+    rssh_as "$login" "$host" "cat $q" > "$part" && ok=1
+  fi
+  if [ "$ok" = 1 ] && mv "$part" "$dst"; then return 0; fi
+  rm -rf "$part"
+  return 1
+}
+
 # ----- attach / new ----------------------------------------------------------
 # Run an action; when $4 = exec, replace the process (CLI). Otherwise return
 # control to the caller after the SSH session ends (TUI home loop).
 do_attach() {
   local host="$1" login="$2" session="$3" action="$4" mode="${5:-return}" cmd nm
+  local dir='"$HOME"'   # where a new session starts: its 6th argument, else home
+  [ -n "${6:-}" ] && dir="$(remote_path "$6")"
   case "$action" in
     attach) note "attaching to $session on $host (as $login) …"
             nm="$session"
             cmd="$(tmux_opts)attach -t '$session'" ;;
     new)    nm="$session"; [ "$nm" = "$NEW_SENTINEL" ] && nm="$(docker_name)"
             note "opening session '$nm' on $host (as $login) …"
-            cmd="$(tmux_opts)new -A -s '$nm' -c \"\$HOME\"" ;;
+            cmd="$(tmux_opts)new -A -s '$nm' -c $dir" ;;
     none)   err "$host is unreachable."; return 1 ;;
     *)      return 0 ;;
   esac
@@ -1423,15 +1535,15 @@ term_focus() {
 # Open a session in a new terminal surface. The new surface runs `tuimux
 # __attach …`, which execs straight into ssh+tmux.
 open_surface() {
-  local mode="$1" host="$2" login="$3" session="$4" action="$5"
+  local mode="$1" host="$2" login="$3" session="$4" action="$5" dir="${6:-}"
   case "$action" in attach|new) ;; *) return 0 ;; esac   # ignore headers/spacers
   case "$mode" in
     auto)
       # already open in a surface? jump to it. otherwise open a fresh tab.
       if [ "$action" = "attach" ] && term_focus "$session"; then return 0; fi
-      open_surface tab "$host" "$login" "$session" "$action" ;;
-    window) term_spawn window bash "$ENGINE_FILE" __attach "$host" "$login" "$session" "$action" ;;
-    tab)    term_spawn tab    bash "$ENGINE_FILE" __attach "$host" "$login" "$session" "$action" ;;
+      open_surface tab "$host" "$login" "$session" "$action" ${dir:+"$dir"} ;;
+    window) term_spawn window bash "$ENGINE_FILE" __attach "$host" "$login" "$session" "$action" ${dir:+"$dir"} ;;
+    tab)    term_spawn tab    bash "$ENGINE_FILE" __attach "$host" "$login" "$session" "$action" ${dir:+"$dir"} ;;
   esac
 }
 
@@ -2086,8 +2198,9 @@ case "${1:-}" in
   # forget its id
   __attach      ) shift; trap tab_close_self EXIT
                   trap 'rm -f "$TUIMUX_TABS/${TUIMUX_TAB:-.}" 2>/dev/null; trap - EXIT; exit 129' HUP TERM
-                  do_attach "${1:-}" "${2:-}" "${3:-}" "${4:-}" exec ;;
-  __open        ) shift; open_surface "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
+                  do_attach "${1:-}" "${2:-}" "${3:-}" "${4:-}" exec "${5:-}" ;;
+  # __open <tab|window|auto> <host> <login> <session> <attach|new> [start folder]
+  __open        ) shift; open_surface "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" ;;
   __detach      ) shift; detach_session "${1:-}" "${2:-}" "${3:-}" ;;
   __fit         ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script fit "${3:-}")" ;;
   __killraw     ) shift; rssh_as "${2:-}" "${1:-}" "$(remote_script kill "${3:-}")" ;;
@@ -2098,6 +2211,8 @@ case "${1:-}" in
   __read        ) shift; k="${1:-}" h="${2:-}" l="${3:-}"; shift 3; rssh_as "$l" "$h" "$(remote_script "$k" "$@")" ;;
   # start a routine (prompt on stdin): __launch <session> <folder> <name> <host> <login>
   __launch      ) shift; rssh_as "${5:-}" "${4:-}" "$(launch_script "$@")" ;;
+  # copy a file or folder here: __download <host> <login> <file|dir> <remote> <local>
+  __download    ) shift; download_path "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   __windows     ) list_windows ;;
   __selfwin     ) self_winid ;;
   __autoname    ) docker_name ;;

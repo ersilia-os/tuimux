@@ -106,6 +106,15 @@
 # How long the live pane preview capture (bottom panel) may run.
 # TUIMUX_PEEK_TIMEOUT=6
 
+# How the file browser (b) shows pictures. By default Ghostty and Kitty draw
+# them at full resolution (the Kitty graphics protocol) and other terminals get
+# a coarse drawing made of half-block characters. Force one, or turn pictures
+# off: kitty | blocks | off.
+# TUIMUX_IMAGES=kitty
+
+# Where the file browser's download key (d) saves files and folders.
+# TUIMUX_DOWNLOADS=~/Downloads
+
 # Quiet window after a keypress before auto-refresh resumes (seconds) — keeps
 # navigation snappy by not repainting under your fingers.
 # TUIMUX_QUIET=1.2

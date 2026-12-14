@@ -3466,3 +3466,432 @@ def test_next_waiting_wraps_and_reports_none():
     assert next_waiting([{"state": "waiting"}], 0) == 0
     assert next_waiting([{"state": "idle"}], 0) is None
     assert next_waiting([], 0) is None
+
+
+# ---- the file browser ----
+def test_parse_ls_reads_gnu_and_bsd_listings():
+    from tuimux import files
+
+    gnu = (
+        "__DIR__ /home/u/proj\n"
+        "regular file|120|1700000000|./b.txt\n"
+        "directory|4096|1700000000|./src\n"
+        "regular empty file|0|1700000000|./.env\n"
+        "regular file|9|1700000000|./odd |name.png\n"
+        "garbage line\n"
+    )
+    path, entries, error = files._parse_ls(gnu)
+    assert (path, error) == ("/home/u/proj", "")
+    # folders first, then by name; a "|" or a space in a name survives
+    assert [(e["name"], e["dir"], e["size"]) for e in entries] == [
+        ("src", True, 4096),
+        (".env", False, 0),
+        ("b.txt", False, 120),
+        ("odd |name.png", False, 9),
+    ]
+    bsd = "__DIR__ /Users/u\nDirectory|64|1700000000|./Docs\nRegular File|3|1|./a\n"
+    assert [e["dir"] for e in files._parse_ls(bsd)[1]] == [True, False]
+    assert files._parse_ls("__ERR__ cannot open this folder\n")[2].startswith("cannot")
+    assert files._parse_ls(None)[2]  # the computer didn't answer
+    assert files.parent("/home/u/proj") == "/home/u"
+    assert files.parent("/home") == "/" and files.parent("/") == "/"
+    assert [files._size(n) for n in (512, 4300, 13_000_000)] == ["512B", "4.2K", "12M"]
+
+
+def test_engine_file_scripts_list_read_and_fetch():
+    import base64
+
+    def run(kind, path):
+        script = subprocess.run(
+            ["bash", hostmod.ENGINE, "__remote", kind, path],
+            capture_output=True,
+            text=True,
+        ).stdout
+        return subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True
+        ).stdout
+
+    from tuimux import files
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.mkdir(os.path.join(tmp, "a dir"))
+        with open(os.path.join(tmp, "it's.txt"), "w") as f:
+            f.write("hello\n")
+        with open(os.path.join(tmp, "raw.bin"), "wb") as f:
+            f.write(b"a\x00b")
+        path, entries, error = files._parse_ls(run("ls", tmp))
+        assert error == "" and os.path.samefile(path, tmp)
+        assert [(e["name"], e["dir"]) for e in entries] == [
+            ("a dir", True),
+            ("it's.txt", False),
+            ("raw.bin", False),
+        ]
+        assert run("head", os.path.join(tmp, "it's.txt")) == "hello\n"
+        assert run("head", os.path.join(tmp, "raw.bin")).strip() == "__BIN__"
+        assert run("head", os.path.join(tmp, "missing")).startswith("__ERR__")
+        assert base64.b64decode(run("b64", os.path.join(tmp, "raw.bin"))) == b"a\x00b"
+        assert run("ls", os.path.join(tmp, "missing")).startswith("__ERR__")
+    # "~" is the remote home, expanded there and not here
+    home = subprocess.run(
+        ["bash", hostmod.ENGINE, "__remote", "ls", "~/x y"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert home.startswith("cd \"$HOME\"/'x y' ")
+
+
+def _test_png(width, height, pixels, alpha=False):
+    """A PNG whose rows use every filter type in turn (pixels: rows of bytes)."""
+    import struct
+    import zlib
+
+    from tuimux import png
+
+    bpp = 4 if alpha else 3
+    raw, prev = bytearray(), bytes(width * bpp)
+    for y, row in enumerate(pixels):
+        kind = y % 5
+        raw.append(kind)
+        for i, x in enumerate(row):
+            left = row[i - bpp] if i >= bpp else 0
+            corner = prev[i - bpp] if i >= bpp else 0
+            pred = (
+                0,
+                left,
+                prev[i],
+                (left + prev[i]) // 2,
+                png._paeth(left, prev[i], corner),
+            )[kind]
+            raw.append((x - pred) & 255)
+        prev = row
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0)
+    return (
+        png.PNG_SIG
+        + chunk(b"IHDR", head)
+        + chunk(b"IDAT", zlib.compress(bytes(raw)))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_png_decoder_undoes_every_filter_and_lays_alpha_over_white():
+    import pytest
+
+    from tuimux import images, png
+
+    rows = [
+        bytes((x * 7 + y * 13 + c * 5) % 256 for x in range(6) for c in range(3))
+        for y in range(10)
+    ]
+    data = _test_png(6, 10, rows)
+    assert png.png_size(data) == (6, 10) and not png.has_alpha(data)
+    assert png.decode_png(data) == (6, 10, rows)
+    # a transparent pixel shows white, an opaque one its own colour
+    rgba = _test_png(2, 1, [bytes((10, 20, 30, 0, 10, 20, 30, 255))], alpha=True)
+    assert png.has_alpha(rgba)
+    assert png.decode_png(rgba)[2] == [bytes((255, 255, 255, 10, 20, 30))]
+    with pytest.raises(ValueError):
+        png.decode_png(b"not a png at all")
+    whole = (0, 0, 6, 10)
+    strips = images.block_strips(png.decode_png(data), whole, 6, 5, 10, left=2)
+    assert len(strips) == 5 and all(s.cell_length == 10 for s in strips)
+    # each cell half is the average of its area, not one pixel of it
+    flat = (3, 2, [bytes((0, 0, 0, 100, 100, 100, 200, 200, 200)), bytes(9)])
+    top = [s for s in images.block_strips(flat, (0, 0, 3, 2), 1, 1, 1)[0]][1]
+    assert top.style.color.triplet == (100, 100, 100)
+    assert top.style.bgcolor.triplet == (0, 0, 0)
+
+
+def test_pictures_are_sent_in_chunks_and_placed_with_placeholders():
+    from tuimux import images
+
+    png = _test_png(
+        64, 64, [bytes((x * 3 + y) % 256 for x in range(64 * 3)) for y in range(64)]
+    )
+    codes = images.transmit(bytes(range(256)) * 40, 0x2A01, 20, 5)
+    parts = codes.split("\x1b\\")[:-1]
+    assert len(parts) > 1  # more than one chunk
+    assert parts[0].startswith("\x1b_Ga=T,U=1,f=100,i=10753,c=20,r=5,q=2,m=1;")
+    assert all(p.startswith("\x1b_Gm=1;") for p in parts[1:-1])
+    assert parts[-1].startswith("\x1b_Gm=0;")
+    assert all(len(p.split(";", 1)[1]) <= images.CHUNK for p in parts)
+    # inside tmux every code is wrapped, with its escapes doubled
+    wrapped = images.transmit(png, 7, 20, 5, tmux=True)
+    assert wrapped.startswith("\x1bPtmux;\x1b\x1b_Ga=T") and wrapped.endswith(
+        "\x1b\x1b\\\x1b\\"
+    )
+    assert images.delete(7) == "\x1b_Ga=d,d=I,i=7,q=2\x1b\\"
+    # a line of the picture: one placeholder per cell, the id as its colour
+    strip = images.placeholder_strip(0x2A01, 3, 20, 30, left=4)
+    assert strip.cell_length == 30
+    cells = [s for s in strip if images.PLACEHOLDER in s.text][0]
+    assert cells.text.count(images.PLACEHOLDER) == 20
+    assert cells.style.color.triplet == (0, 0x2A, 0x01)
+    # the box keeps the picture's shape (a cell is twice as tall as wide)
+    assert images.fit(640, 400, 64, 30) == (64, 20)
+    assert images.fit(400, 1600, 64, 30) == (15, 30)
+    assert images.fit(10000, 10000, 999, 999) == (images.MAX_CELLS, 148)
+    # with the terminal's real cell size the box is exact, not "about 1:2"
+    assert images.fit(1600, 1000, 91, 36, cell=(16, 34)) == (91, 27)
+    # a transparent picture gets white cells behind it
+    white = [s for s in images.placeholder_strip(7, 0, 2, 2, white=True)][1]
+    assert white.style.bgcolor.triplet == (255, 255, 255)
+
+
+def test_browser_rows_sorting_and_filter():
+    from tuimux import file_list, files
+
+    assert file_list._row(file_list.UP).plain == "../"
+    folder = {"name": "src", "dir": True, "size": 0, "mtime": 5}
+    assert file_list._row(folder).plain.startswith("src/")
+    long = {"name": "x" * 60 + ".png", "dir": False, "size": 2048, "mtime": 0}
+    row = file_list._row(long).plain
+    assert "2.0K" in row and len(row) < 50  # a long name is cut, not wrapped
+    assert file_list._is_picture("Fig 1.PNG") and not file_list._is_picture("notes.md")
+
+    def f(name, mtime):
+        return {"name": name, "dir": False, "size": 1, "mtime": mtime}
+
+    entries = [
+        f("b.png", 30),
+        f(".env", 99),
+        folder,
+        f("A.txt", 10),
+        f("fig 2.png", 20),
+    ]
+
+    def names(**how):
+        return [e["name"] for e in files.arrange(entries, **how)]
+
+    assert names() == ["src", "A.txt", "b.png", "fig 2.png"]  # folders first
+    assert names(hidden=True)[1] == ".env"
+    assert names(newest=True) == ["src", "b.png", "fig 2.png", "A.txt"]
+    assert names(needle="PNG fig") == ["fig 2.png"]  # every word, any case
+    assert names(needle="nothing") == []
+
+
+def test_zoomed_views_stay_on_the_picture():
+    from tuimux import file_list, images
+
+    assert images.view_rect(1600, 1000, 1, 0.5, 0.5) == (0, 0, 1600, 1000)
+    assert images.view_rect(1600, 1000, 2, 0.5, 0.5) == (400, 250, 800, 500)
+    assert images.view_rect(1600, 1000, 4, 0.0, 1.0) == (0, 750, 400, 250)  # clamped
+    # arrows move half a view, and stop at the edges
+    assert file_list.pan((2, 0.5, 0.5), 1, 0) == (2, 0.75, 0.5)
+    assert file_list.pan((2, 0.75, 0.5), 1, -1) == (2, 0.75, 0.25)
+    assert file_list.pan((2, 0.25, 0.25), -1, -1) == (2, 0.25, 0.25)
+    # zooming in near an edge pulls the centre back onto the picture
+    assert file_list.pan((8, 0.99, 0.5), 0, 0) == (8, 0.9375, 0.5)
+    # the view sent is never larger than the cells it fills need
+    assert images.render(b"data", (10, 10), (0, 0, 10, 10), (50, 50)) == b"data"
+
+
+def test_downloads_never_overwrite_and_leave_nothing_half_done():
+    from tuimux import files
+
+    def engine(*args):
+        return subprocess.run(
+            ["bash", hostmod.ENGINE, "__download", "me", "", *args],
+            capture_output=True,
+            env={**os.environ, "TUIMUX_SELF_HOST": "me"},  # this computer: no SSH
+        ).returncode
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, "there"), os.path.join(tmp, "here")
+        os.makedirs(os.path.join(src, "a dir", "deep"))
+        os.mkdir(dst)
+        with open(os.path.join(src, "it's raw.bin"), "wb") as f:
+            f.write(bytes(range(256)) * 50)
+        with open(os.path.join(src, "a dir", "deep", "x.txt"), "w") as f:
+            f.write("x")
+        # a name that is free, then taken, then taken by a download in flight
+        first = files.unique_path(dst, "it's raw.bin")
+        assert os.path.basename(first) == "it's raw.bin"
+        assert engine("file", os.path.join(src, "it's raw.bin"), first) == 0
+        with open(first, "rb") as f:
+            assert f.read() == bytes(range(256)) * 50
+        open(os.path.join(dst, "it's raw (1).bin.part"), "w").close()
+        assert (
+            os.path.basename(files.unique_path(dst, "it's raw.bin"))
+            == "it's raw (2).bin"
+        )
+        # a folder comes whole
+        folder = files.unique_path(dst, "a dir")
+        assert engine("dir", os.path.join(src, "a dir"), folder) == 0
+        assert os.path.isfile(os.path.join(folder, "deep", "x.txt"))
+        # a copy that fails leaves no file and no .part behind
+        gone = os.path.join(dst, "gone.txt")
+        assert engine("file", os.path.join(src, "missing"), gone) != 0
+        assert not os.path.exists(gone) and not os.path.exists(gone + ".part")
+        assert files.opened_path("box", "/home/u/a.png").endswith("/box/home/u/a.png")
+
+
+def test_thumb_script_makes_a_small_copy_or_says_it_cannot():
+    import base64
+
+    from tuimux import png
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "big plot.png")
+        row = bytes(range(256)) * 3  # 256 pixels of three bytes
+        with open(path, "wb") as f:
+            f.write(_test_png(256, 200, [row] * 200))
+
+        def script(target, *more):
+            return subprocess.run(
+                ["bash", hostmod.ENGINE, "__remote", "thumb", target, *more],
+                capture_output=True,
+                text=True,
+            ).stdout
+
+        def run(text, env=None):
+            return subprocess.run(
+                ["/bin/sh", "-c", text], capture_output=True, text=True, env=env
+            ).stdout
+
+        out = run(script(path, "64"))
+        if out.startswith("__DIM__"):  # this computer has a tool that resizes
+            head, _, body = out.partition("\n")
+            assert head.split()[1:] == ["256", "200"]  # the original's size
+            assert max(png.png_size(base64.b64decode(body))) == 64
+        else:
+            assert out.startswith("__NOTHUMB__ tool")
+        # a computer with no tool at all says so, and is not asked again
+        bare = run(script(path, "64"), env={"PATH": "/nonexistent", "HOME": tmp})
+        assert bare.startswith("__NOTHUMB__ tool")
+        assert run(script(os.path.join(tmp, "missing.png"))).startswith("__ERR__")
+        # nothing is left behind in the temporary folder
+        left = run(script(path, "64"), env={**os.environ, "TMPDIR": tmp})
+        assert left and sorted(os.listdir(tmp)) == ["big plot.png"]
+
+    class Shell:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, script, timeout, progress=None):
+            return 0, self.out
+
+    from tuimux import files
+
+    reader = files.Reader("box", "u", False)
+    reader._shell = Shell("__DIM__ 3000 2000\naGVsbG8=\n")
+    assert reader.thumb("/a.png", 480) == (b"hello", (3000, 2000))
+    reader._shell = Shell("__NOTHUMB__ file\n")
+    assert reader.thumb("/a.txt", 480) is None and reader.can_thumb
+    reader._shell = Shell("__NOTHUMB__ tool\n")
+    assert reader.thumb("/a.png", 480) is None and not reader.can_thumb
+    assert not files.Reader("me", "u", True).can_thumb  # nothing to save locally
+
+
+def test_new_session_can_start_in_a_folder():
+    out = _engine_dry(
+        ["__open", "tab", "macmini", "mduran", "__NEW__", "new", "/data/my runs"],
+        {"TUIMUX_TERM": "gnome"},
+    )
+    assert "__attach macmini mduran __NEW__ new" in out and "/data/my" in out
+    with tempfile.TemporaryDirectory() as d:
+        log, stub = os.path.join(d, "log"), os.path.join(d, "tmux")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$TMUX_LOG"\n')
+        os.chmod(stub, 0o755)
+
+        def opened(*folder):
+            open(log, "w").close()
+            subprocess.run(
+                [
+                    "bash",
+                    hostmod.ENGINE,
+                    "__attach",
+                    "me",
+                    "someone",
+                    "s",
+                    "new",
+                    *folder,
+                ],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": d + os.pathsep + os.environ["PATH"],
+                    "TMUX_LOG": log,
+                    "TUIMUX_SELF_HOST": "me",
+                    "HOME": d,
+                },
+            )
+            return open(log).read()
+
+        assert f"-c {d}\n" in opened() + "\n"  # home, as before
+        assert "-c /data/my runs" in opened("/data/my runs")
+        assert f"-c {d}/work" in opened("~/work")
+
+
+def test_file_list_dates_kinds_header_and_count():
+    from tuimux import file_list, files
+
+    now = datetime(2026, 12, 14, 15, 0).timestamp()
+
+    def at(*when):
+        return files._mtime(datetime(*when).timestamp(), now)
+
+    assert at(2026, 12, 14, 9, 5) == "09:05"
+    assert at(2026, 12, 13, 23, 59) == "Yesterday"
+    assert at(2026, 3, 2, 8, 0) == "2 Mar"
+    assert at(2025, 12, 20, 8, 0) == "Dec 2025"
+    kinds = [file_list.kind(n) for n in ("a.PNG", "run.py", "x.csv", "LICENSE")]
+    assert kinds == ["picture", "code", "data", "other"]
+    assert "Name ▾" in file_list.header(False).plain
+    assert "Modified ▾" in file_list.header(True).plain
+    # the header's columns line up with a row's
+    row = file_list._row({"name": "a.py", "dir": False, "size": 5, "mtime": now}, now)
+    assert len(row.plain) == len(file_list.header(False).plain)
+    assert file_list.count([1, 2, 3], [1]) == "1 item  ·  2 not shown"
+    assert file_list.count([1, 2], [1, 2]) == "2 items"
+    # formats only another computer can convert count as pictures there
+    assert file_list._is_picture("scan.tiff", remote=True)
+
+
+def test_previews_format_markdown_tables_and_json():
+    from rich.markdown import Markdown
+    from rich.syntax import Syntax
+    from rich.table import Table
+
+    from tuimux import previews
+
+    shown, wraps = previews.build("README.md", "# Title\n\ntext")
+    assert isinstance(shown, Markdown) and wraps
+    shown, wraps = previews.build("d.csv", "name,value\na,1\nb,2\nc,")
+    assert isinstance(shown, Table) and not wraps
+    assert [c.header for c in shown.columns] == ["name", "value"]
+    assert shown.row_count == 3
+    # a file cut mid-row loses that row, not its shape
+    cut, _ = previews.build("d.tsv", "a\tb\n1\t2\n3", complete=False)
+    assert cut.row_count == 1
+    # one column is no table: shown as it is
+    assert isinstance(previews.build("d.csv", "just\nlines\n")[0], Syntax)
+    shown, _ = previews.build("c.json", '{"a":[1,2]}')
+    assert '"a": [\n' in shown.code
+    # the start of a longer JSON file can't be parsed: left alone
+    assert previews.build("c.json", '{"a":[1,', complete=False)[0].code == '{"a":[1,'
+    assert previews.build("empty.txt", " \n")[0].plain == "An empty file."
+
+
+def test_clipboard_command_and_key_help(monkeypatch):
+    from tuimux import browser, keys, transfers
+
+    monkeypatch.setattr(transfers.sys, "platform", "darwin")
+    assert transfers.clipboard_command() == ["pbcopy"]
+    monkeypatch.setattr(transfers.sys, "platform", "linux")
+    monkeypatch.setattr(transfers.shutil, "which", lambda name: None)
+    assert transfers.clipboard_command() is None  # the terminal is asked instead
+    monkeypatch.setattr(transfers.shutil, "which", lambda name: name == "xclip")
+    assert transfers.clipboard_command()[0] == "xclip"
+    # the footer stays short, and the help lists what it leaves out
+    shown = [b for b in browser.FileBrowser.BINDINGS if b.show]
+    assert len(shown) <= 9
+    listed = " ".join(key for _, rows in keys.BROWSER for key, _ in rows)
+    for key in ("[", "]", "g", "~", "s", ".", "space", "d", "o", "c", "t", "?"):
+        assert key in listed.split()

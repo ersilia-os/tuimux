@@ -54,7 +54,7 @@ class HostShell:
         self._lock = threading.Lock()
         self._shut = False  # set by `shutdown`: never connect again
 
-    def run(self, script, timeout):
+    def run(self, script, timeout, progress=None):
         """Run a script in a subshell and wait for it.
 
         Parameters
@@ -63,6 +63,9 @@ class HostShell:
             Shell script to run on the host.
         timeout : float
             Seconds to wait overall, including for an in-flight call to finish.
+        progress : callable, optional
+            Called with the bytes of output received so far, as they arrive
+            (for a long read over a slow link).
 
         Returns
         -------
@@ -76,11 +79,11 @@ class HostShell:
             return None, TIMEOUT
         try:
             warm = self._proc is not None
-            rc, out = self._call(script, deadline)
+            rc, out = self._call(script, deadline, progress)
             if rc is None and out != TIMEOUT and warm:
                 # A shell that worked before has dropped (idle cut, network
                 # change): reconnect once rather than report the host down.
-                rc, out = self._call(script, deadline)
+                rc, out = self._call(script, deadline, progress)
             return rc, out
         finally:
             self._lock.release()
@@ -101,7 +104,7 @@ class HostShell:
         except (OSError, subprocess.TimeoutExpired):
             pass
 
-    def _call(self, script, deadline):
+    def _call(self, script, deadline, progress=None):
         if self._shut:
             return None, ""
         if self._proc is None:
@@ -142,6 +145,8 @@ class HostShell:
                 self.close()
                 return None, ""
             buf += chunk
+            if progress is not None:
+                progress(len(buf))
             i = buf.find(tail)
             if i >= 0 and buf.endswith(b"\n"):
                 try:

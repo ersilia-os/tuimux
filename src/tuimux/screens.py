@@ -173,6 +173,96 @@ class Menu(ModalScreen[str]):
         self.dismiss(None)
 
 
+class Help(ModalScreen[None]):
+    """Every key, by group; any of escape, ``?`` or ``q`` closes it.
+
+    Parameters
+    ----------
+    title : str
+    groups : tuple
+        ``((group, ((key, what), ...)), ...)``, as in `keys`.
+    """
+
+    BINDINGS = [("escape", "close"), ("question_mark", "close"), ("q", "close")]
+
+    def __init__(self, title, groups):
+        super().__init__()
+        self.title_text = title
+        self.groups = groups
+
+    def compose(self) -> ComposeResult:
+        """Lay out the keys in two columns: the key, and what it does."""
+        width = max(len(key) for _, rows in self.groups for key, _ in rows)
+        body = Text()
+        for group, rows in self.groups:
+            if body:
+                body.append("\n")
+            if group:
+                body.append(f"{group}\n", "bold")
+            for key, what in rows:
+                body.append(f"  {key:<{width}}", f"bold {STEEL}")
+                body.append(f"   {what}\n", "dim")
+        body.rstrip()
+        with Vertical(id="help"):
+            yield Label(Text(f"{self.title_text}\n", "bold"))
+            yield Label(body)
+
+    def action_close(self):
+        """Close the help."""
+        self.dismiss(None)
+
+
+class GoTo(ModalScreen[str]):
+    """Pick a place to go, or type a path; dismisses with the path, or None.
+
+    Parameters
+    ----------
+    places : list of tuple
+        ``(label, path)`` pairs, in display order.
+    """
+
+    BINDINGS = [("escape", "cancel")]
+
+    def __init__(self, places):
+        super().__init__()
+        self.places = places
+
+    def compose(self) -> ComposeResult:
+        """Lay out the path line and the places under it."""
+        with Vertical(id="dialog"):
+            yield Label("Go to", id="dialog-msg")
+            yield Input(placeholder="type a path, or pick below", id="dialog-input")
+            yield OptionList(
+                *[Option(label) for label, _ in self.places], id="menu-list"
+            )
+
+    def on_mount(self):
+        """Start in the list: most trips are to a known place."""
+        self.query_one(OptionList).focus()
+
+    def on_key(self, event):
+        """Up from the first place reaches the path line; down leaves it."""
+        lst, box = self.query_one(OptionList), self.query_one(Input)
+        if event.key == "up" and lst.has_focus and lst.highlighted in (0, None):
+            box.focus()
+            event.stop()
+        elif event.key == "down" and box.has_focus:
+            lst.focus()
+            event.stop()
+
+    def on_option_list_option_selected(self, e: OptionList.OptionSelected) -> None:
+        """Dismiss with the chosen place."""
+        self.dismiss(self.places[e.option_index][1])
+
+    def on_input_submitted(self, e: Input.Submitted) -> None:
+        """Dismiss with the typed path."""
+        self.dismiss(e.value.strip() or None)
+
+    def action_cancel(self):
+        """Dismiss without a choice."""
+        self.dismiss(None)
+
+
 class SessionTable(DataTable):
     """The sessions table: enter opens the highlighted session."""
 

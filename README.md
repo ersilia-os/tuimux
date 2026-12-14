@@ -35,7 +35,23 @@ pip install git+https://github.com/ersilia-os/tuimux
 | `tuimux devices` | list every device in the tailnet |
 | `tuimux doctor` | check your setup |
 
-Open, rename, detach, close, and keep-awake all happen inside the dashboard. The footer lists the keys: `f` fits a session to your terminal when it shows at another computer's size, `/` filters the table as you type (`escape` clears it) and `j` jumps to the next session waiting on you. A live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it). The `CPU · RAM · GPU` column says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free` for several cards), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
+Open, rename, detach, close, and keep-awake all happen inside the dashboard. The footer lists the keys: `f` fits a session to your terminal when it shows at another computer's size, `/` filters the table as you type (`escape` clears it) and `j` jumps to the next session waiting on you. `b` browses the files of a session's folder, or of a computer from its header row; see [Files](#files). A live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it). The `CPU · RAM · GPU` column says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free` for several cards), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
+
+## Files
+
+`b` opens a file browser on the highlighted session's folder (on a computer's header row, its home folder). Text, tables, Markdown and pictures preview beside the list. `?` lists every key.
+
+| Key | |
+|---|---|
+| `enter` / `⌫` | open a folder, or show a file on its own / go up a folder |
+| `space` | quick look: the file on its own, and back |
+| `[` `]` `g` | back and forward through visited folders; go to home, a session's folder, a recent folder or a typed path |
+| `/` `s` `.` | filter by name, sort by name or newest first, show hidden files |
+| `d` / `o` | download the file or folder to `~/Downloads` (`TUIMUX_DOWNLOADS`), never overwriting / open the file in its default app |
+| `c` / `t` | copy the path / start a tmux session in this folder |
+| `+` `-` `0` | with a picture on its own: zoom in, zoom out, whole picture; the arrows move around it |
+
+In Ghostty and Kitty, pictures show at full resolution, also inside tmux; other terminals get a coarse drawing (`TUIMUX_IMAGES`). A picture on another computer shows blurred at once and then sharpens: that computer makes the small copies itself (with `sips`, Python's Pillow or ImageMagick), and the file itself is fetched only when you zoom in.
 
 ## Routines
 
