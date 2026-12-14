@@ -36,6 +36,7 @@
 
 - Run `pytest`. The suite is hermetic: the engine runs for real but with stand-ins for `tailscale`, `tmux`, `ssh` and the terminal, so no network, SSH or running Textual app is needed. Keep it that way.
 - Smoke-test the user-facing behaviour; skip exhaustive coverage of internals.
+- One test file per subject (`tests/test_routines.py`, `tests/test_engine_spawn.py`, …). `tests/conftest.py` sets the tests apart from the computer they run on, before `tuimux` is imported; `tests/helpers.py` holds the builders and engine helpers that several files share. A helper used by one file stays in that file.
 
 ## Dependencies and packaging
 
