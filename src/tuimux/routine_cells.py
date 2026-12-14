@@ -10,10 +10,7 @@ from .fmt import (
     _ago,
     _took,
 )
-from .hosts import (
-    EARLIER_RUNS,
-    _unattended,
-)
+from .routines import EARLIER_RUNS, unattended
 from .theme import (
     AMBER,
     RED,
@@ -33,7 +30,7 @@ def _routine_detail(r, entry=None, failed="", now=None):
     body.append(
         "  ↵  ".join(ln.strip() for ln in r["prompt"].splitlines() if ln.strip())
     )
-    if _unattended(r):
+    if unattended(r):
         body.append("  ·  unattended", "dim")
     if not r["enabled"]:
         body.append("  ·  off", "dim")

@@ -9,14 +9,8 @@ from textual import work
 
 from . import keys
 from .browser import FileBrowser
-from .hosts import (
-    _ENV,
-    ACTION_TIMEOUT,
-    ENGINE,
-    HOSTS_TIMEOUT,
-    _run,
-    host_action,
-)
+from .config import ACTION_TIMEOUT, HOSTS_TIMEOUT
+from .hosts import _ENV, ENGINE, _run, host_action
 from .screens import (
     Ask,
     Confirm,

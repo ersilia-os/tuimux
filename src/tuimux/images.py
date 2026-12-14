@@ -31,7 +31,7 @@ from rich.segment import Segment
 from rich.style import Style
 from textual.strip import Strip
 
-from .hosts import _setting
+from .config import setting
 from .png import PNG_SIG
 
 PLACEHOLDER = "\U0010eeee"
@@ -104,7 +104,7 @@ def mode():
     str
         ``"kitty"``, ``"blocks"`` or ``"off"``.
     """
-    forced = _setting("TUIMUX_IMAGES", "auto").lower()
+    forced = setting("TUIMUX_IMAGES", "auto").lower()
     if forced in ("kitty", "blocks", "off"):
         return forced
     env = os.environ

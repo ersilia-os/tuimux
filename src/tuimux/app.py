@@ -24,22 +24,15 @@ from textual.widgets import (
 )
 
 from . import hosts
+from .config import HOSTS_TIMEOUT, REFRESH, WINDOWS_TIMEOUT
 from .fleet import (
     Fleet,
 )
-from .hosts import (
-    _ENV,
-    HOSTS_TIMEOUT,
-    REFRESH,
-    SNAPSHOT,
-    WINDOWS_TIMEOUT,
-    _run,
-    load_snapshot,
-    save_snapshot,
-)
+from .hosts import _ENV, _run
 from .layout import Layout
 from .preview import (
     Preview,
+    known_panel,
 )
 from .routine_actions import (
     RoutineActions,
@@ -64,6 +57,7 @@ from .session_filter import (
 from .sessions_view import (
     SessionsView,
 )
+from .snapshot import SNAPSHOT, load_snapshot, save_snapshot
 from .theme import (
     AMBER,
     APP_CSS,
@@ -276,7 +270,7 @@ class Tuimux(
         # remembered sessions as a "stale" result (dimmed, still actionable) that
         # the first real probe replaces.
         hosts, snap, panel = load_snapshot(SNAPSHOT)
-        self._set_panel(panel, save=False)  # reopen in the view you left
+        self._set_panel(known_panel(panel), save=False)  # reopen in the view you left
         if not hosts:
             return
         self._hosts, self._snap = hosts, snap

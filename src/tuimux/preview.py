@@ -6,14 +6,24 @@ from textual import work
 from .fmt import (
     _preview_tail,
 )
-from .hosts import (
-    PANELS,
-    PEEK_DEBOUNCE,
-    PREVIEW_LINES,
-    SNAPSHOT,
-    peek,
-    save_snapshot,
-)
+from .hosts import peek
+from .snapshot import SNAPSHOT, save_snapshot
+
+# How many of the pane's most-recent lines the preview shows when its on-screen
+# height isn't known yet (before first layout). The tail is what matters — the
+# prompt and the latest output sit at the bottom of a tmux pane.
+PREVIEW_LINES = 12
+# Wait this long after the cursor stops before capturing a preview, so holding an
+# arrow key sends one capture instead of one per row passed.
+PEEK_DEBOUNCE = 0.12
+# What the bottom panel can show, in the order `v` cycles through them.
+PANELS = ("preview", "routines", "none")
+
+
+def known_panel(name):
+    """`name` if it is one of `PANELS`, else the first (a snapshot written
+    before the panel was saved, or by a version with other panels)."""
+    return name if name in PANELS else PANELS[0]
 
 
 class Preview:

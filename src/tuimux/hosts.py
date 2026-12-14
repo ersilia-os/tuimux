@@ -1,7 +1,6 @@
 """Talking to the machines: the engine, SSH probes, host actions and snapshots."""
 
 import atexit
-import json
 import os
 import re
 import subprocess
@@ -10,6 +9,13 @@ from importlib.resources import files
 
 from . import remote, routines
 from .cli import tuimux_bin
+from .config import (
+    ACTION_TIMEOUT,
+    HOSTS_TIMEOUT,
+    PEEK_TIMEOUT,
+    PERSIST,
+    PROBE_TIMEOUT,
+)
 from .fmt import (
     SHELLS,
     _abbrev,
@@ -17,110 +23,12 @@ from .fmt import (
     _uptime,
 )
 
-
-def _read_config(path):
-    """The ``TUIMUX_*`` assignments in the config file the engine sources.
-
-    Parameters
-    ----------
-    path : str
-        The config file (shell syntax: ``TUIMUX_X=value``, quotes and comments
-        allowed).
-
-    Returns
-    -------
-    dict
-        ``{name: value}``; empty if the file is missing or unreadable.
-    """
-    out = {}
-    try:
-        with open(path) as f:
-            lines = f.readlines()
-    except OSError:
-        return out
-    for ln in lines:
-        m = re.match(r"\s*(?:export\s+)?(TUIMUX_[A-Z0-9_]+)=(.*)$", ln)
-        if not m:
-            continue
-        raw = m.group(2).strip()
-        if raw[:1] in ("'", '"'):
-            end = raw.find(raw[0], 1)
-            out[m.group(1)] = raw[1:end] if end > 0 else raw[1:]
-        else:
-            out[m.group(1)] = raw.split()[0] if raw else ""
-    return out
-
-
-# The dashboard's settings come from the environment, else from the same config
-# file the engine reads (so config.example's settings work wherever you put them).
-_CONFIG = _read_config(
-    os.path.expanduser(os.environ.get("TUIMUX_CONFIG") or "~/.config/tuimux/config")
-)
-
-
-def _setting(name, default):
-    """A dashboard setting: the environment wins, then the config file."""
-    return os.environ.get(name) or _CONFIG.get(name) or default
-
-
 ENGINE = str(files("tuimux").joinpath("engine.sh"))
 # TUIMUX_BIN tells the engine its own absolute path, so sessions it spawns into
 # new terminal tabs re-invoke tuimux even when it isn't on the tab's PATH
 # (e.g. installed in a conda env / venv that isn't activated by default).
 _ENV = {**os.environ, "TUIMUX_BIN": tuimux_bin()}
-REFRESH = float(_setting("TUIMUX_REFRESH", "3"))
-# Hold off the periodic refresh until you've stopped pressing keys for this long,
-# so navigating the list stays fluid (no probe/render churn mid-keystroke). The
-# refresh still runs on every tick once you're idle, and immediately on returning
-# from a dialog.
-QUIET = float(_setting("TUIMUX_QUIET", "1.2"))
-# How long a "resumed"/"lost" verdict stays on screen after a machine reconnects.
-RECONCILE_TTL = float(_setting("TUIMUX_RECONCILE_TTL", "30"))
 AWAKE = "keep-awake"
-
-# A probe that can't finish in this many seconds is treated as unreachable, so
-# one slow/contended host can't stall (or back up) the whole refresh.
-PROBE_TIMEOUT = float(_setting("TUIMUX_PROBE_TIMEOUT", "10"))
-# Mutating actions (detach/close/rename/awake) run off the UI thread; cap them
-# too so a slow host can't leave a worker hanging forever.
-ACTION_TIMEOUT = float(_setting("TUIMUX_ACTION_TIMEOUT", "15"))
-# Host discovery (tailscale status) — bounded so a wedged tailscaled can't hang
-# the host-scan worker indefinitely.
-HOSTS_TIMEOUT = float(_setting("TUIMUX_HOSTS_TIMEOUT", "8"))
-# Terminal window/tab scan (AppleScript) used to show where a session is open.
-WINDOWS_TIMEOUT = float(_setting("TUIMUX_WINDOWS_TIMEOUT", "5"))
-# Live-preview pane capture (tmux capture-pane, local or over SSH). Short, since
-# it's a tiny read that fires on navigation and every heartbeat.
-PEEK_TIMEOUT = float(_setting("TUIMUX_PEEK_TIMEOUT", "6"))
-# How many of the pane's most-recent lines the preview shows when its on-screen
-# height isn't known yet (before first layout). The tail is what matters — the
-# prompt and the latest output sit at the bottom of a tmux pane.
-PREVIEW_LINES = 12
-# How often (seconds) to re-probe a host that refused SSH. The access-based default
-# probes the whole online fleet to discover which boxes you can log into; this keeps
-# steady-state light — reachable/own boxes refresh every tick, boxes you have no
-# account on are retried only this often (enough to notice newly-granted access).
-RECHECK = float(_setting("TUIMUX_RECHECK", "60"))
-# Keep one SSH shell open per remote host (remote.py) instead of paying the ~2s
-# Tailscale SSH handshake on every probe/preview/action. "off" = old per-call ssh.
-PERSIST = _setting("TUIMUX_PERSIST", "on").lower() not in ("off", "0", "no")
-# How often (seconds) to re-read the terminal's window/tab titles for OPEN IN. On
-# Ghostty that's an accessibility walk that stalls Ghostty's own redraw (i.e. this
-# dashboard), so it's kept off the refresh tick; it also runs on returning to the
-# dashboard and shortly after you open/detach/close something.
-WINDOWS_EVERY = float(_setting("TUIMUX_WINDOWS_EVERY", "15"))
-# Wait this long after the cursor stops before capturing a preview, so holding an
-# arrow key sends one capture instead of one per row passed.
-PEEK_DEBOUNCE = 0.12
-# After a routine fails to start (e.g. its computer's disk is full), wait this
-# long before the scheduler tries again — rather than on every probe.
-ROUTINE_RETRY = 300
-EARLIER_RUNS = 4  # past runs listed in the card under the routines table
-# What the bottom panel can show, in the order `v` cycles through them.
-PANELS = ("preview", "routines", "none")
-# Last-known hosts + sessions, saved on exit and shown (dimmed) at the next launch
-# while the real probes run, so the table is useful from the first frame.
-SNAPSHOT = os.path.expanduser("~/.cache/tuimux/snapshot.json")
 
 
 def _run(args, timeout=None, input=None):
@@ -210,11 +118,6 @@ def host_action(kind, host, login, *args):
         _run([_ACTIONS[kind], host, login, *args], timeout=ACTION_TIMEOUT)
 
 
-def _unattended(r):
-    """Whether a routine runs on its own: claude in print mode, no questions."""
-    return r.get("mode") == "unattended"
-
-
 def launch_routine(host, login, r):
     """Start a routine's session on its host.
 
@@ -232,7 +135,7 @@ def launch_routine(host, login, r):
         ``__FAIL__``; anything else means the host couldn't be reached.
     """
     ask = "1" if r.get("ask_done", True) else "0"
-    alone = "1" if _unattended(r) else "0"
+    alone = "1" if routines.unattended(r) else "0"
     args = [
         routines.session_name(r["name"]),
         r["folder"],
@@ -540,67 +443,3 @@ def _probe_or_offline(h):
         }
         return (h, info)
     return (h, probe(name, login))
-
-
-def save_snapshot(path, hosts, snap, panel="preview"):
-    """Save the hosts, last-known sessions and bottom panel for the next launch.
-
-    Parameters
-    ----------
-    path : str
-        The snapshot file; its folder is created if needed.
-    hosts : list of tuple
-        The host rows from `fetch_hosts`.
-    snap : dict
-        ``{(host, login): [session, …]}``, the last sessions seen on each.
-    panel : str
-        What the bottom panel shows: one of ``PANELS``.
-    """
-    data = {
-        "hosts": [list(h) for h in hosts],
-        "snap": {f"{h}\t{lg}": v for (h, lg), v in snap.items()},
-        "panel": panel,
-    }
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(data, f)
-        os.replace(tmp, path)
-    except OSError:
-        pass
-
-
-def load_snapshot(path):
-    """Read a snapshot written by `save_snapshot`.
-
-    Parameters
-    ----------
-    path : str
-        The snapshot file.
-
-    Returns
-    -------
-    tuple
-        ``(hosts, snap, panel)``; empty (and ``"preview"``) if the file is
-        missing or unreadable.
-    """
-    try:
-        with open(path) as f:
-            data = json.load(f)
-        # rows saved before the relay field (11 items) load with none
-        hosts = [
-            tuple(h) + ("",) * (12 - len(h))
-            for h in data["hosts"]
-            if len(h) in (11, 12)
-        ]
-        snap = {}
-        for k, sessions in data["snap"].items():
-            host, _, login = k.partition("\t")
-            for x in sessions:  # uptime was frozen at save time; recompute it
-                x["uptime"] = _uptime(x.get("created", ""))
-            snap[(host, login)] = sessions
-        panel = data.get("panel")
-        return hosts, snap, panel if panel in PANELS else "preview"
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return [], {}, "preview"

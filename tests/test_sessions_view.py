@@ -10,7 +10,7 @@ from helpers import (
     stub_engine,
 )
 
-from tuimux import app, fmt, theme
+from tuimux import app, config, fmt, theme
 from tuimux import hosts as hostmod
 
 
@@ -243,7 +243,7 @@ def test_reconnect_verdicts_age_out_after_ttl():
             "sessions": [live],
         }
     }
-    stale = app.time.monotonic() - hostmod.RECONCILE_TTL - 1
+    stale = app.time.monotonic() - config.RECONCILE_TTL - 1
     reconcile = {"rem": (stale, {"build": "resumed", "gone": "lost"})}
     rows = _view_for(hosts, results, reconcile=reconcile)
     # past the TTL: no "resumed" badge, no transient "lost" row

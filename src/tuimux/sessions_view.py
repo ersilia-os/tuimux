@@ -4,14 +4,10 @@ import time
 from functools import partial
 
 from . import capacity
+from .config import ACTION_TIMEOUT, PROBE_TIMEOUT, RECONCILE_TTL
 from .fmt import (
     _folder,
     _title_parts,
-)
-from .hosts import (
-    ACTION_TIMEOUT,
-    PROBE_TIMEOUT,
-    RECONCILE_TTL,
 )
 from .session_filter import filter_group
 from .theme import (

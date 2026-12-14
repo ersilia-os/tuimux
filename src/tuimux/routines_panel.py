@@ -15,12 +15,7 @@ from . import routines
 from .fmt import (
     _when,
 )
-from .hosts import (
-    ROUTINE_RETRY,
-    _unattended,
-    host_read,
-    launch_routine,
-)
+from .hosts import host_read, launch_routine
 from .routine_cells import (
     _keep_cursor,
     _parse_outcome,
@@ -29,6 +24,7 @@ from .routine_cells import (
     _routine_status,
     _routine_summary,
 )
+from .routines import ROUTINE_RETRY, unattended
 from .theme import (
     STEEL,
     _marker,
@@ -121,7 +117,7 @@ class RoutinesPanel:
             since=run["start"] if run else None,
             done_at=run["done"] if run else None,
             exit_code=run.get("exit") if run else None,
-            unattended=_unattended(r),
+            unattended=unattended(r),
             failed=r["name"] in self._failed,
             launching=r["name"] in self._launching,
             opened=entry.get("opened", False),
@@ -160,7 +156,7 @@ class RoutinesPanel:
             ((word, style),),
             (nxt,),
             # one style for both: the mode is a fact about the routine, not a state
-            (("unattended" if _unattended(r) else "interactive", "dim"),),
+            (("unattended" if unattended(r) else "interactive", "dim"),),
         )
 
     def _host_state(self, host):
@@ -294,7 +290,7 @@ class RoutinesPanel:
                 continue
             # (an unattended run that has finished left its session open to be
             # read: the launch closes it and starts the next one)
-            if sess is not None and not (_unattended(r) and entry.get("done")):
+            if sess is not None and not (unattended(r) and entry.get("done")):
                 continue
             self._launching.add(r["name"])
             self._launch(r, login, False)
@@ -409,7 +405,7 @@ class RoutinesPanel:
             if sess is not None:
                 if sess["attached"] or sess["nclients"]:
                     self._mark_routines(r["name"], opened=True)
-                if _unattended(r) and not entry.get("done") and wall > entry["last"]:
+                if unattended(r) and not entry.get("done") and wall > entry["last"]:
                     self._check_ended(r, login, wall)
             elif not entry.get("done") and wall > entry["last"]:
                 self._finish_run(r, login, wall)

@@ -36,6 +36,10 @@ FIELDS = (
     "prompt",
 )
 MODES = ("interactive", "unattended")
+# After a routine fails to start (e.g. its computer's disk is full), wait this
+# long before the scheduler tries again — rather than on every probe.
+ROUTINE_RETRY = 300
+EARLIER_RUNS = 4  # past runs listed in the card under the routines table
 # what an unattended run may do: Claude Code's auto mode (safe actions run,
 # risky ones are refused), or only the tools in its allow list
 PERMISSIONS = ("auto", "allow list")
@@ -60,6 +64,11 @@ def permissions(r):
     if value in PERMISSIONS:
         return value
     return PERMISSIONS[1] if str(r.get("allow", "")).strip() else PERMISSIONS[0]
+
+
+def unattended(r):
+    """Whether a routine runs on its own: claude in print mode, no questions."""
+    return r.get("mode") == "unattended"
 
 
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

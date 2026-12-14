@@ -5,12 +5,9 @@ import time
 from textual import work
 
 from . import routines
-from .hosts import (
-    _ENV,
-    _unattended,
-    host_read,
-)
+from .hosts import _ENV, host_read
 from .routine_cells import _routine_options
+from .routines import unattended
 from .screens import (
     Confirm,
     Menu,
@@ -98,7 +95,7 @@ class RoutineActions:
             return
         self._launching.add(r["name"])
         self._request_render()
-        self._launch(r, login, not _unattended(r))  # unattended: no tab to open
+        self._launch(r, login, not unattended(r))  # unattended: no tab to open
 
     def _compute_hosts(self, also=""):
         names = []

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from helpers import _BOX, _ME, _engine_eval, _live, stub_engine
 
-from tuimux import app, remote
+from tuimux import app, config, preview, remote, snapshot
 from tuimux import hosts as hostmod
 
 
@@ -126,7 +126,7 @@ def test_kick_rechecks_failed_hosts_sparingly():
     assert key not in probed
 
     # known-unreachable but stale → rechecked
-    a._last_probe[key] = app.time.monotonic() - hostmod.RECHECK - 1
+    a._last_probe[key] = app.time.monotonic() - config.RECHECK - 1
     a._probing.clear()
     a._kick([host])
     assert key in probed
@@ -297,19 +297,19 @@ def test_dashboard_settings_come_from_the_config_file_too(monkeypatch):
                 "TUIMUX_QUIET='2.5'\n"
                 "NOT_OURS=1\n"
             )
-        got = hostmod._read_config(cfg)
+        got = config.read_config(cfg)
         assert got == {
             "TUIMUX_REFRESH": "7",
             "TUIMUX_PERSIST": "off",
             "TUIMUX_QUIET": "2.5",
         }
-        assert hostmod._read_config(os.path.join(d, "missing")) == {}
-    monkeypatch.setattr(hostmod, "_CONFIG", {"TUIMUX_REFRESH": "7"})
+        assert config.read_config(os.path.join(d, "missing")) == {}
+    monkeypatch.setattr(config, "CONFIG", {"TUIMUX_REFRESH": "7"})
     monkeypatch.delenv("TUIMUX_REFRESH", raising=False)
-    assert hostmod._setting("TUIMUX_REFRESH", "3") == "7"  # from the file
+    assert config.setting("TUIMUX_REFRESH", "3") == "7"  # from the file
     monkeypatch.setenv("TUIMUX_REFRESH", "9")
-    assert hostmod._setting("TUIMUX_REFRESH", "3") == "9"  # env wins
-    assert hostmod._setting("TUIMUX_QUIET", "1.2") == "1.2"  # default
+    assert config.setting("TUIMUX_REFRESH", "3") == "9"  # env wins
+    assert config.setting("TUIMUX_QUIET", "1.2") == "1.2"  # default
 
 
 def test_quitting_closes_the_ssh_shells(monkeypatch):
@@ -329,19 +329,18 @@ def test_snapshot_round_trip_and_corrupt_file():
         # a row as fetch_hosts builds it (12 fields, the relay last), and one
         # saved before that field existed, which loads with no relay
         relayed = (*_BOX, "fra")
-        hostmod.save_snapshot(path, [_ME, relayed], snap, "routines")
-        saved, got, panel = hostmod.load_snapshot(path)
+        snapshot.save_snapshot(path, [_ME, relayed], snap, "routines")
+        saved, got, panel = snapshot.load_snapshot(path)
         assert saved == [(*_ME, ""), relayed] and panel == "routines"
         assert [x["name"] for x in got[("box", "u")]] == ["s"]
         assert got[("box", "u")][0]["uptime"].endswith("d")  # recomputed
         with open(path, "w") as f:
             f.write("{not json")
-        assert hostmod.load_snapshot(path) == ([], {}, "preview")
-        assert hostmod.load_snapshot(os.path.join(d, "missing.json")) == (
-            [],
-            {},
-            "preview",
-        )
+        assert snapshot.load_snapshot(path) == ([], {}, "")
+        missing = os.path.join(d, "missing.json")
+        assert snapshot.load_snapshot(missing) == ([], {}, "")
         # a snapshot from before the panel existed (or a bad value) opens in preview
-        hostmod.save_snapshot(path, [_ME], {}, "bogus")
-        assert hostmod.load_snapshot(path)[2] == "preview"
+        snapshot.save_snapshot(path, [_ME], {}, "bogus")
+        assert preview.known_panel(snapshot.load_snapshot(path)[2]) == "preview"
+        assert preview.known_panel("") == "preview"
+        assert preview.known_panel("routines") == "routines"

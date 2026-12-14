@@ -12,8 +12,8 @@ from textual.widgets import OptionList, Static
 from . import images, previews
 from .file_list import _is_picture, pan
 from .files import _mtime, _size
-from .hosts import PEEK_DEBOUNCE
 from .picture import FULL, PANE, SMALL, Picture, make_source
+from .preview import PEEK_DEBOUNCE
 from .theme import AMBER
 
 # A picture larger than this isn't fetched whole until you ask with enter.
