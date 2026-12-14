@@ -5,15 +5,13 @@ from datetime import datetime
 
 from rich.text import Text
 
-from . import routines
+from . import routines, schedule
 from .fmt import (
     _ago,
     _took,
 )
-from .hosts import (
-    EARLIER_RUNS,
-    _unattended,
-)
+from .hosts import Host
+from .routines import EARLIER_RUNS, unattended
 from .theme import (
     AMBER,
     RED,
@@ -29,11 +27,11 @@ def _routine_detail(r, entry=None, failed="", now=None):
     now = now or time.time()
     entry = entry or {}
     body = Text(no_wrap=True, overflow="ellipsis")
-    body.append(f"{routines.describe(r['schedule'])}  ·  {r['folder']}  ·  ", "dim")
+    body.append(f"{schedule.describe(r['schedule'])}  ·  {r['folder']}  ·  ", "dim")
     body.append(
         "  ↵  ".join(ln.strip() for ln in r["prompt"].splitlines() if ln.strip())
     )
-    if _unattended(r):
+    if unattended(r):
         body.append("  ·  unattended", "dim")
     if not r["enabled"]:
         body.append("  ·  off", "dim")
@@ -110,7 +108,8 @@ def _routine_groups(rlist, hosts):
         routines (phones and tablets can't), with or without any, plus
         computers outside the tailnet that still have routines.
     """
-    order = list(dict.fromkeys(h[0] for h in hosts if h[4] != "consumer"))
+    rows = [Host.of(h) for h in hosts]
+    order = list(dict.fromkeys(h.name for h in rows if h.kind != "consumer"))
     groups = {}
     for r in rlist:
         groups.setdefault(r["host"], []).append(r)
@@ -240,7 +239,7 @@ def _routine_status(
     Parameters
     ----------
     sched_ok, enabled : bool
-        Whether the schedule parses, and whether the routine is off.
+        Whether the schedule parses, and whether the routine is on.
     sess : dict or None
         The run's open session (from the probe), or None.
     due : bool
@@ -280,7 +279,7 @@ def _routine_status(
                     None,
                 )
             return (f"done {_day(done_at, now)} ✓ · open", "dim", None)
-        if unattended or st in ("running", "working"):  # claude -p, or busy
+        if unattended or st == "running":  # claude -p, or busy
             return (f"working{'.' * (tick % 4):<3} · {tail}", "", None)
         if due:  # the next run is owed but this one was never finished
             return (f"finish it · {tail}", AMBER, "to finish")

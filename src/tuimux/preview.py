@@ -6,18 +6,41 @@ from textual import work
 from .fmt import (
     _preview_tail,
 )
-from .hosts import (
-    PANELS,
-    PEEK_DEBOUNCE,
-    PREVIEW_LINES,
-    SNAPSHOT,
-    peek,
-    save_snapshot,
-)
+from .hosts import peek
+from .snapshot import SNAPSHOT, save_snapshot
+
+# How many of the pane's most-recent lines the preview shows when its on-screen
+# height isn't known yet (before first layout). The tail is what matters — the
+# prompt and the latest output sit at the bottom of a tmux pane.
+PREVIEW_LINES = 12
+# Wait this long after the cursor stops before capturing a preview, so holding an
+# arrow key sends one capture instead of one per row passed.
+PEEK_DEBOUNCE = 0.12
+# What the bottom panel can show, in the order `v` cycles through them.
+PANELS = ("preview", "routines", "none")
+
+
+def known_panel(name):
+    """`name` if it is one of `PANELS`, else the first (a snapshot written
+    before the panel was saved, or by a version with other panels)."""
+    return name if name in PANELS else PANELS[0]
 
 
 class Preview:
     """Mirrors the highlighted session's pane under the table (mixed into Tuimux)."""
+
+    def _init_preview(self):
+        """The state `Tuimux.__init__` sets up for the bottom panel."""
+        self._preview = None  # cached Static handle for the live-preview panel
+        # (host, session) currently mirrored in the preview, or None when the
+        # cursor isn't on a live session. Guards stale peeks and avoids re-peeking
+        # the same row on every re-render — only a real selection change re-kicks.
+        self._preview_key = None
+        # what the bottom panel shows — "preview", "routines" or "none" (v cycles)
+        self._panel = "preview"
+        self._peek_timer = None  # pending debounced preview capture
+        # (host, login, session) -> last pane capture, shown instantly on return
+        self._peek_cache = {}
 
     # ---- live preview ----
     # A panel under the table mirrors the highlighted session's pane — a glimpse

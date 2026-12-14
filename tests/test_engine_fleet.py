@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import _engine_eval
 
-from tuimux import app
+from tuimux import app, fleet
 from tuimux import hosts as hostmod
 
 
@@ -38,8 +38,8 @@ def test_tailscale_state_says_why_the_tailnet_is_empty():
     assert state("Logged out.") == "logged out"  # also once its key has expired
     assert state("Tailscale is stopped.") == "stopped"
     assert state("100.0.0.1  mybox  me@  linux  -") == "ok"
-    assert "tailscale up" in app.tailscale_note("logged out")
-    assert app.tailscale_note("ok") == ""
+    assert "tailscale up" in fleet.tailscale_note("logged out")
+    assert fleet.tailscale_note("ok") == ""
     assert app.Tuimux()._tailscale == "ok"  # nothing is said until it's known
 
 

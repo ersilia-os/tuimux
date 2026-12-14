@@ -2,44 +2,44 @@
 
 from datetime import datetime
 
-from tuimux import routines
+from tuimux import routines, schedule
 
 
 def test_schedule_phrases_and_slots():
     now = datetime(2026, 2, 10, 12, 0)  # a Tuesday
-    weekly = routines.parse("weekly mon,thu 09:00")
-    assert routines.last_slot(weekly, now) == datetime(2026, 2, 9, 9, 0)
-    assert routines.next_slot(weekly, now, 0) == datetime(2026, 2, 12, 9, 0)
-    monthly = routines.parse("monthly 31 08:00")  # clamps to the month's last day
-    assert routines.last_slot(monthly, now) == datetime(2026, 1, 31, 8, 0)
-    assert routines.next_slot(monthly, now, 0) == datetime(2026, 2, 28, 8, 0)
+    weekly = schedule.parse("weekly mon,thu 09:00")
+    assert schedule.last_slot(weekly, now) == datetime(2026, 2, 9, 9, 0)
+    assert schedule.next_slot(weekly, now, 0) == datetime(2026, 2, 12, 9, 0)
+    monthly = schedule.parse("monthly 31 08:00")  # clamps to the month's last day
+    assert schedule.last_slot(monthly, now) == datetime(2026, 1, 31, 8, 0)
+    assert schedule.next_slot(monthly, now, 0) == datetime(2026, 2, 28, 8, 0)
     jan1 = datetime(2026, 1, 1, 7, 0)  # before the slot: falls back into last year
-    assert routines.last_slot(monthly, jan1) == datetime(2025, 12, 31, 8, 0)
-    weekdays = routines.parse("weekdays 07:30")
+    assert schedule.last_slot(monthly, jan1) == datetime(2025, 12, 31, 8, 0)
+    weekdays = schedule.parse("weekdays 07:30")
     sunday = datetime(2026, 2, 15, 10, 0)
-    assert routines.last_slot(weekdays, sunday) == datetime(2026, 2, 13, 7, 30)
-    every = routines.parse("every 6h")
-    assert routines.next_slot(every, now, now.timestamp()) == datetime(2026, 2, 10, 18)
+    assert schedule.last_slot(weekdays, sunday) == datetime(2026, 2, 13, 7, 30)
+    every = schedule.parse("every 6h")
+    assert schedule.next_slot(every, now, now.timestamp()) == datetime(2026, 2, 10, 18)
     for bad in ("", "weekly 09:00", "daily 25:00", "monthly 0 09:00", "every 0h"):
         try:
-            routines.parse(bad)
+            schedule.parse(bad)
         except ValueError:
             continue
         raise AssertionError(f"{bad!r} should not parse")
 
 
 def test_due_fires_once_and_not_at_creation():
-    daily = routines.parse("daily 09:00")
+    daily = schedule.parse("daily 09:00")
     at = lambda *a: datetime(2026, 2, *a).timestamp()
     created = at(10, 14, 0)  # added at 14:00, after today's slot
-    assert not routines.is_due(daily, created, at(10, 18, 0))
-    assert routines.is_due(daily, created, at(11, 9, 1))
+    assert not schedule.is_due(daily, created, at(10, 18, 0))
+    assert schedule.is_due(daily, created, at(11, 9, 1))
     # away for three days: one run owed, not three; after it, nothing until the next
-    assert routines.is_due(daily, created, at(14, 12, 0))
-    assert not routines.is_due(daily, at(14, 12, 0), at(14, 20, 0))
-    every = routines.parse("every 2d")
-    assert not routines.is_due(every, created, created + 86400)
-    assert routines.is_due(every, created, created + 2 * 86400)
+    assert schedule.is_due(daily, created, at(14, 12, 0))
+    assert not schedule.is_due(daily, at(14, 12, 0), at(14, 20, 0))
+    every = schedule.parse("every 2d")
+    assert not schedule.is_due(every, created, created + 86400)
+    assert schedule.is_due(every, created, created + 2 * 86400)
 
 
 def test_registry_round_trip_keeps_awkward_prompts():
@@ -91,7 +91,7 @@ def test_short_schedule_phrases():
         "nonsense": "nonsense",
     }
     for phrase, short in cases.items():
-        assert routines.short(phrase) == short
+        assert schedule.short(phrase) == short
 
 
 def test_describe_reads_like_people_talk():
@@ -107,7 +107,7 @@ def test_describe_reads_like_people_talk():
         "nonsense": "nonsense",
     }
     for phrase, said in cases.items():
-        assert routines.describe(phrase) == said
+        assert schedule.describe(phrase) == said
 
 
 def test_run_history_records_starts_failures_and_caps():

@@ -9,14 +9,8 @@ from textual import work
 
 from . import keys
 from .browser import FileBrowser
-from .hosts import (
-    _ENV,
-    ACTION_TIMEOUT,
-    ENGINE,
-    HOSTS_TIMEOUT,
-    _run,
-    host_action,
-)
+from .config import ACTION_TIMEOUT, HOSTS_TIMEOUT
+from .hosts import _ENV, ENGINE, _run, host_action
 from .screens import (
     Ask,
     Confirm,
@@ -85,6 +79,11 @@ def _machine_options(meta):
     opts.append(("@  set the SSH user", "login"))
     opts.append(("⌂  Tailscale console (in the browser)", "console"))
     return opts
+
+
+# The keys that act on the sessions table: they don't apply, and leave the
+# footer, while the routines panel has focus.
+SESSION_KEYS = {"menu", "rename", "detach", "browse", "close", "filter", "next_waiting"}
 
 
 class SessionActions:
@@ -241,7 +240,7 @@ class SessionActions:
         key = (m["host"], m.get("login", ""))
         sessions = (self._results.get(key) or {}).get("sessions", [])
         folder = next((s["dir"] for s in sessions if s["name"] == m["session"]), "~")
-        local = any(h[0] == m["host"] and h[1] for h in self._hosts)
+        local = any(h.name == m["host"] and h.is_local for h in self._hosts)
         # its sessions' folders, as places to jump to
         places = list(dict.fromkeys((s["name"], s["dir"]) for s in sessions))
         self.push_screen(FileBrowser(*key, folder, local, places))

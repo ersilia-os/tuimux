@@ -1,6 +1,6 @@
 """A computer's files for the file browser: listing, reading, downloading.
 
-Every read is one of the engine's remote scripts (``ls``, ``head``, ``b64``) run
+Every read is one of the engine's remote scripts (``ls``, ``head``, ``b64``, ``thumb``) run
 on a shell of the browser's own (`Reader`), apart from the dashboard's probes:
 fetching a large picture never delays a probe of the same computer. Downloads
 (`download`) are a process each, streamed by the engine's ``__download``.

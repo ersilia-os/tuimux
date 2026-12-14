@@ -1,4 +1,7 @@
-"""The routines panel: its rows, status words, detail card and actions."""
+"""The routines panel: its rows, its detail card and the scheduler.
+
+The status words are in `routine_cells.py`, the keys in `routine_actions.py`.
+"""
 
 import os
 import time
@@ -11,16 +14,11 @@ from textual.widgets import (
     Static,
 )
 
-from . import routines
+from . import routines, schedule
 from .fmt import (
     _when,
 )
-from .hosts import (
-    ROUTINE_RETRY,
-    _unattended,
-    host_read,
-    launch_routine,
-)
+from .hosts import host_read, launch_routine
 from .routine_cells import (
     _keep_cursor,
     _parse_outcome,
@@ -29,10 +27,8 @@ from .routine_cells import (
     _routine_status,
     _routine_summary,
 )
-from .theme import (
-    STEEL,
-    _marker,
-)
+from .routines import ROUTINE_RETRY, unattended
+from .theme import STEEL, _marker, cell_text
 
 # How often (seconds) a working unattended run's computer is asked whether the
 # run has ended (its session no longer closes to say so).
@@ -40,7 +36,23 @@ ENDED_EVERY = 15
 
 
 class RoutinesPanel:
-    """The routines panel's state, rendering and actions (mixed into Tuimux)."""
+    """The routines panel's state, rendering and scheduling (mixed into Tuimux)."""
+
+    def _init_routines(self):
+        """The state `Tuimux.__init__` sets up for the routines."""
+        # routines: the registry, run state, names being launched right now, the
+        # registry's mtime (to pick up hand edits), and the panel's last paint
+        self._routines = []
+        self._rmeta = []  # per routines-table row: ("host", name) or ("routine", name)
+        self._rstate = {}
+        self._launching = set()
+        # name -> (monotonic time, reason) of a failed start, for the retry backoff
+        self._failed = {}
+        self._ended_asked = {}  # name -> when we last asked whether its run ended
+        self._claude_where = {}  # host -> where claude lives there ("" = not found)
+        self._routines_mtime = None
+        self._rtable = None
+        self._last_rsig = None
 
     # ---- routines ----
     # A second panel of Claude prompts you run on a schedule, each on one fixed
@@ -89,7 +101,7 @@ class RoutinesPanel:
 
     def _host_login(self, host):
         # the connect-as login for a computer (its primary row), as the sessions use
-        return next((h[9] for h in self._hosts if h[0] == host and h[10]), "")
+        return next((h.login for h in self._hosts if h.name == host and h.primary), "")
 
     def _routine_info(self, r):
         """(login, probe info or None, its session dict or None) for a routine."""
@@ -105,11 +117,11 @@ class RoutinesPanel:
         """Everything a routine's row shows, worked out once (starts nothing)."""
         _, info, sess = self._routine_info(r)
         try:
-            sched = routines.parse(r["schedule"])
+            sched = schedule.parse(r["schedule"])
         except ValueError:
             sched = None
         entry = self._rstate.get(r["name"]) or routines.new_entry(now)
-        due = bool(sched) and routines.is_due(sched, routines.base_time(entry), now)
+        due = bool(sched) and schedule.is_due(sched, routines.base_time(entry), now)
         run = routines.current_run(entry)
         status = _routine_status(
             sched_ok=sched is not None,
@@ -121,7 +133,7 @@ class RoutinesPanel:
             since=run["start"] if run else None,
             done_at=run["done"] if run else None,
             exit_code=run.get("exit") if run else None,
-            unattended=_unattended(r),
+            unattended=unattended(r),
             failed=r["name"] in self._failed,
             launching=r["name"] in self._launching,
             opened=entry.get("opened", False),
@@ -135,12 +147,12 @@ class RoutinesPanel:
         # (offline hosts are never probed), or it isn't in the tailnet at all.
         if not self._hosts:
             return False  # discovery hasn't answered yet
-        row = next((h for h in self._hosts if h[0] == host), None)
-        return row is None or row[2] == "offline"
+        row = next((h for h in self._hosts if h.name == host), None)
+        return row is None or row.status == "offline"
 
     def _host_accent(self, host):
         # the machine's colour, as on its sessions and its tmux status bar
-        return next((h[8] for h in self._hosts if h[0] == host and len(h) > 8), "")
+        return next((h.colour for h in self._hosts if h.name == host), "")
 
     def _routine_row(self, r, now):
         """The cells of one routine's row (pure: reads state, starts nothing)."""
@@ -151,16 +163,16 @@ class RoutinesPanel:
             nxt = ("now", "bold")
         else:
             nowdt = datetime.fromtimestamp(now)
-            t = routines.next_slot(sched, nowdt, routines.base_time(entry))
+            t = schedule.next_slot(sched, nowdt, routines.base_time(entry))
             soon = (t - nowdt).total_seconds() < 3600
             nxt = (_when(t), "" if soon else "dim")
         return (
             (("  ", ""), (r["name"], "" if r["enabled"] else "dim")),
-            ((routines.short(r["schedule"]), "dim"),),
+            ((schedule.short(r["schedule"]), "dim"),),
             ((word, style),),
             (nxt,),
             # one style for both: the mode is a fact about the routine, not a state
-            (("unattended" if _unattended(r) else "interactive", "dim"),),
+            (("unattended" if unattended(r) else "interactive", "dim"),),
         )
 
     def _host_state(self, host):
@@ -168,7 +180,7 @@ class RoutinesPanel:
 
         "local" is this machine, as the sessions table calls it; the rest come
         from its probes."""
-        if any(h[0] == host and h[1] for h in self._hosts):
+        if any(h.name == host and h.is_local for h in self._hosts):
             return "local"
         infos = [v for (h, _), v in self._results.items() if h == host]
         if any(i.get("reachable") and not i.get("stale") for i in infos):
@@ -241,14 +253,14 @@ class RoutinesPanel:
             for i, cells in enumerate(rows):
                 for c, cell in enumerate(cells):
                     if cell != self._last_rsig[i][c]:
-                        t.update_cell_at(Coordinate(i, c), self._cell(cell))
+                        t.update_cell_at(Coordinate(i, c), cell_text(cell))
         else:
             if self._rrecolumn:
                 self._rrecolumn = False
                 self._set_columns(t, self._rcols)
             else:
                 t.clear()
-            t.add_rows(tuple(self._cell(c) for c in cells) for cells in rows)
+            t.add_rows(tuple(cell_text(c) for c in cells) for cells in rows)
             if rows:
                 t.move_cursor(row=_keep_cursor(old_meta, meta, prev))
         self._last_rsig = sig
@@ -281,11 +293,11 @@ class RoutinesPanel:
             if failed and time.monotonic() - failed[0] < ROUTINE_RETRY:
                 continue
             try:
-                sched = routines.parse(r["schedule"])
+                sched = schedule.parse(r["schedule"])
             except ValueError:
                 continue
             entry = self._rstate.get(r["name"])
-            if not entry or not routines.is_due(sched, routines.base_time(entry), now):
+            if not entry or not schedule.is_due(sched, routines.base_time(entry), now):
                 continue
             login, info, sess = self._routine_info(r)
             # Only on a fresh answer from its computer (not the startup snapshot),
@@ -294,7 +306,7 @@ class RoutinesPanel:
                 continue
             # (an unattended run that has finished left its session open to be
             # read: the launch closes it and starts the next one)
-            if sess is not None and not (_unattended(r) and entry.get("done")):
+            if sess is not None and not (unattended(r) and entry.get("done")):
                 continue
             self._launching.add(r["name"])
             self._launch(r, login, False)
@@ -409,7 +421,7 @@ class RoutinesPanel:
             if sess is not None:
                 if sess["attached"] or sess["nclients"]:
                     self._mark_routines(r["name"], opened=True)
-                if _unattended(r) and not entry.get("done") and wall > entry["last"]:
+                if unattended(r) and not entry.get("done") and wall > entry["last"]:
                     self._check_ended(r, login, wall)
             elif not entry.get("done") and wall > entry["last"]:
                 self._finish_run(r, login, wall)

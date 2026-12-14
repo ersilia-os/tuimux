@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from helpers import _BOX, _ME, _cell_styles, _cell_text, _live
 
 from tuimux import app, fmt, routine_cells, routines, theme
-from tuimux import hosts as hostmod
 
 
 def _routine(**kw):
@@ -257,7 +256,7 @@ def test_failed_start_backs_off_and_warns_once():
     assert _ticked(a) == []  # no retry on the next probe
     a._launched(r, "u", "__FAIL__ couldn't write the prompt file (disk full?)\n", False)
     assert len(toasts) == 1 and "disk full" in toasts[0]
-    a._failed["lit"] = (app.time.monotonic() - hostmod.ROUTINE_RETRY - 1, "x")
+    a._failed["lit"] = (app.time.monotonic() - routines.ROUTINE_RETRY - 1, "x")
     assert _ticked(a) == [("lit", "u")]  # retried once the backoff has passed
 
 

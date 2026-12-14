@@ -12,8 +12,8 @@ from textual.widgets import OptionList, Static
 from . import images, previews
 from .file_list import _is_picture, pan
 from .files import _mtime, _size
-from .hosts import PEEK_DEBOUNCE
 from .picture import FULL, PANE, SMALL, Picture, make_source
+from .preview import PEEK_DEBOUNCE
 from .theme import AMBER
 
 # A picture larger than this isn't fetched whole until you ask with enter.
@@ -121,7 +121,7 @@ class Viewing:
             return
         have = self._sources.get(path)
         if have is not None:
-            self._pictured(entry, path, have)
+            self._pictured(path, have)
         elif self._waits_for_enter(entry):
             self._details("A large picture. Press enter to load it.")
             return
@@ -228,9 +228,9 @@ class Viewing:
             self.reader.abandoned.discard(path)
             self._load(entry, path, self._need())
             return
-        self._pictured(entry, path, source, why)
+        self._pictured(path, source, why)
 
-    def _pictured(self, entry, path, source, why=None):
+    def _pictured(self, path, source, why=None):
         self._stop_timers()
         if source is None:
             self._details(why)
@@ -299,7 +299,7 @@ class Viewing:
         ):
             # a closer look deserves the file itself; the copy shows meanwhile
             self._load(entry, path, self._need(), whole=True)
-        self._pictured(entry, path, src)
+        self._pictured(path, src)
 
     # ---- text in the pane ----
     def _details(self, note):

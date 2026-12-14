@@ -65,8 +65,8 @@ def _maybe_first_run() -> None:
 def tuimux_bin() -> str:
     """Absolute path to this tuimux executable.
 
-    Engine-spawned terminals re-invoke tuimux (``exec $TUIMUX_BIN __attach …``)
-    in a fresh login shell. If tuimux lives in a venv/conda env that isn't on
+    The autostart block the engine writes into your shell rc calls tuimux by
+    this path, in a fresh login shell. If tuimux lives in a venv/conda env that isn't on
     the default PATH, the bare name ``tuimux`` won't resolve there and opening a
     session silently fails. Resolving to an absolute path makes it work anywhere.
 
@@ -104,7 +104,7 @@ def main() -> None:
 
         run()
         return
-    # Forward everything else (new/awake/init/doctor + internal __ commands) to
+    # Forward everything else (attach, login, doctor, … and the internal __ commands) to
     # the bash engine. TUIMUX_BIN tells the engine its own absolute path, so
     # sessions it spawns into new terminal tabs re-invoke tuimux correctly.
     env = {**os.environ, "TUIMUX_BIN": tuimux_bin()}

@@ -5,26 +5,75 @@ import time
 from textual import work
 
 from . import capacity
-from .fmt import (
-    _title_parts,
-)
-from .hosts import (
-    _ENV,
+from .config import (
     HOSTS_TIMEOUT,
     QUIET,
     RECHECK,
     REFRESH,
     WINDOWS_EVERY,
     WINDOWS_TIMEOUT,
-    _probe_or_offline,
-    _reconcile_sessions,
-    _run,
-    fetch_hosts,
 )
+from .fmt import (
+    _title_parts,
+)
+from .hosts import _ENV, Host, _probe_or_offline, _run, fetch_hosts
+from .probe import reconcile_sessions
+
+
+def tailscale_note(state):
+    """What the sessions frame says when Tailscale shows no tailnet.
+
+    Parameters
+    ----------
+    state : str
+        The engine's ``__tailscale`` answer: "ok", "logged out", "stopped"
+        or "missing".
+
+    Returns
+    -------
+    str
+        The warning and how to fix it; empty when all is well.
+    """
+    return {
+        "logged out": "Tailscale is logged out: run tailscale up",
+        "stopped": "Tailscale is stopped: run tailscale up",
+        "missing": "Tailscale is not installed",
+    }.get(state, "")
 
 
 class Fleet:
     """Keeps the hosts, probe results and terminal windows fresh (mixed into Tuimux)."""
+
+    def _init_fleet(self):
+        """The state `Tuimux.__init__` sets up for the fleet."""
+        self._hosts = []  # the fleet's rows (hosts.Host), from the last host scan
+        # host -> probe info, filled in incrementally as probes land
+        self._results = {}
+        # hosts with a probe currently in flight (avoid double-probing)
+        self._probing = set()
+        # (host, login) -> monotonic time of the last probe attempt, so a box that
+        # refused SSH is retried only every RECHECK instead of every refresh.
+        self._last_probe = {}
+        # host -> last-known-good session list, kept so an offline machine can
+        # still show what was running. Written only from a reachable probe;
+        # never cleared when a host drops off (in-memory only, lost on restart).
+        self._snap = {}
+        # host -> (monotonic_time, {name: "resumed"|"lost"}): transient verdicts
+        # shown briefly after a machine reconnects, then aged out (RECONCILE_TTL).
+        self._reconcile = {}
+        # host -> its CPU/RAM/GPU (capacity.parse), when each was last read, and
+        # the hosts being read right now
+        self._capacity = {}
+        self._last_capacity = {}
+        self._capacity_busy = set()
+        self._tailscale = "ok"  # or why Tailscale shows no tailnet
+        # terminal layout: [(win_index, tab_title)] and the window holding us
+        self._windows = []
+        self._self_win = None
+        self._win_index = None  # (windows, self_win, name → labels); see _window_index
+        self._last_input = 0.0  # monotonic time of the last keypress (idle debounce)
+        self._last_refresh = 0.0  # monotonic time of the last actual refresh
+        self._last_windows = 0.0  # monotonic time of the last window/tab scan
 
     # ---- data ----
     # Refresh is incremental and per-host. We fetch the host list, paint every
@@ -67,13 +116,23 @@ class Fleet:
         if self._preview_on and self._preview_key is not None:
             self._peek_one(self._preview_key)
 
+    @property
+    def _hosts(self):
+        """The fleet's rows, from the last host scan (or the snapshot)."""
+        return self._fleet
+
+    @_hosts.setter
+    def _hosts(self, rows):
+        # the one way in: every row is a full Host, whatever built it
+        self._fleet = [Host.of(h) for h in rows]
+
     @work(exclusive=True, thread=True, group="hosts")
     def _load_hosts(self):
         hosts = fetch_hosts(self._scope)
         # No computer but this one: ask Tailscale why, so the frame can say it
         # (logged out, as when its key expires, looks like an empty tailnet).
         state = "ok"
-        if not any(not h[1] for h in hosts):
+        if not any(not h.is_local for h in hosts):
             state = _run(["__tailscale"], timeout=HOSTS_TIMEOUT).stdout.strip() or "ok"
         self.call_from_thread(self._kick, hosts, state)
 
@@ -82,30 +141,27 @@ class Fleet:
             self._tailscale = tailscale
             self._refresh_badge()
         self._hosts = hosts
+        hosts = self._hosts  # as Host rows
         # Tell the engine which host is us, so per-host probes skip the tailscale
         # lookups self_host would otherwise run on every call.
         for h in hosts:
-            if h[1]:  # is_local
-                _ENV["TUIMUX_SELF_HOST"] = h[0]
+            if h.is_local:
+                _ENV["TUIMUX_SELF_HOST"] = h.name
                 break
         for h in hosts:  # a remembered host that went offline isn't "usable"
-            if h[2] == "offline" and self._results.get((h[0], h[9]), {}).get("stale"):
-                del self._results[(h[0], h[9])]
+            if h.status == "offline" and self._results.get((h.name, h.login), {}).get(
+                "stale"
+            ):
+                del self._results[(h.name, h.login)]
         self._render()  # show machines right away, before any probe returns
         now = time.monotonic()
         for h in hosts:
-            name, kind, want_probe, login = (
-                h[0],
-                h[4],
-                h[7],
-                (h[9] if len(h) > 9 else ""),
-            )
             # Phones/tablets (status only) and offline hosts (probe flag 0) are never
             # SSH'd. A host with several mapped logins fans out to several rows — probe
             # each (host,login) separately, since each login has its own tmux server.
-            if kind == "consumer" or not want_probe:
+            if h.kind == "consumer" or not h.probe:
                 continue
-            key = (name, login)
+            key = (h.name, h.login)
             if key in self._probing:
                 continue
             # The default view probes the whole fleet to find boxes you can log into.
@@ -131,8 +187,8 @@ class Fleet:
         # CPU, RAM and GPU for the header rows: one read per computer we reached,
         # on its own slower cadence so the session probe stays as fast as it was.
         for h in hosts:
-            host, login = h[0], (h[9] if len(h) > 9 else "")
-            if not (h[10] if len(h) > 10 else True):
+            host, login = h.name, h.login
+            if not h.primary:
                 continue  # an extra login on a host already read
             info = self._results.get((host, login)) or {}
             if not info.get("reachable"):
@@ -171,7 +227,7 @@ class Fleet:
         # Re-probe one machine right away (after an action on it), bypassing the
         # refresh cadence so the change shows up in about one round trip.
         key = (host, login)
-        h = next((h for h in self._hosts if (h[0], h[9]) == key), None)
+        h = next((h for h in self._hosts if (h.name, h.login) == key), None)
         if h is None or key in self._probing:
             return
         self._last_probe[key] = time.monotonic()
@@ -181,7 +237,7 @@ class Fleet:
     @work(thread=True, group="probe")
     def _probe_one(self, h, key):
         started, wall = time.monotonic(), time.time()
-        _host, info = _probe_or_offline(h)
+        info = _probe_or_offline(h)
         self.call_from_thread(self._got, key, info, started, wall)
 
     def _got(self, key, info, started=None, wall=None):
@@ -202,9 +258,7 @@ class Fleet:
             # refreshes never flash verdicts; compare against the snapshot taken
             # before it went offline, then refresh the snapshot to the new state.
             if prev is not None and not prev.get("reachable"):
-                verdicts = _reconcile_sessions(
-                    self._snap.get(key, []), info["sessions"]
-                )
+                verdicts = reconcile_sessions(self._snap.get(key, []), info["sessions"])
                 if verdicts:
                     self._reconcile[key] = (time.monotonic(), verdicts)
             self._snap[key] = info["sessions"]

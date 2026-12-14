@@ -1,10 +1,11 @@
 """The dashboard's look: palette, Textual theme, stylesheet and table columns."""
 
+from rich.text import Text
 from textual.theme import Theme
 
 # A graphite palette: greys everywhere, colour only where it means something.
 AGENT = "#8fa8d0"  # an AI agent (claude) in a session's tabs
-AMBER = "#e5c07b"  # awake / waiting / no-ssh
+AMBER = "#e5c07b"  # waiting on you / no ssh / a warning
 GREEN = "#98c379"  # active session / running / working
 MUTED = "#5c6370"  # gray (offline status dot)
 RED = "#e06c75"  # a routine that failed / can't run
@@ -176,11 +177,9 @@ def _marker(state):
 #             blinks amber (the only blink in the UI, kept rare so it truly pops)
 #   idle    — up but nothing happening (finished, sitting at the input box)
 # Non-agent sessions are "running" (a live command) or "idle" (a shell), dim.
-# "working" is a legacy alias for running (the engine no longer emits it).
 _STATE_STYLE = {
     "waiting": f"blink bold {AMBER}",
     "running": "",
-    "working": "",
     "idle": "dim",
 }
 
@@ -209,6 +208,14 @@ _COLS = (
     "user",
     "capacity",
 )
+
+
+def cell_text(segments):
+    """A table cell: its ``(text, style)`` segments as one `rich.text.Text`."""
+    txt = Text()
+    for text, style in segments:
+        txt.append(text, style=style or None)
+    return txt
 
 
 def _row(meta, **cells):

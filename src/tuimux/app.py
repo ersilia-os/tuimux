@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """tuimux — a Textual dashboard for tmux sessions across your tailnet.
 
-The heavy lifting (Tailscale discovery, tmux/ssh probing, terminal tab spawning,
-keep-awake, claude/state detection) lives in the bundled `engine.sh`; this is
-purely the front-end, calling it for data and actions.
+The bundled `engine.sh` does what touches the computers: Tailscale discovery,
+the tmux and ssh scripts, terminal tabs, keep-awake. This module is the app
+itself: its lifecycle and the painting of the sessions table. The panels are
+mixins, each in its own module (see CLAUDE.md, Architecture).
 """
 
 import os
@@ -11,7 +12,6 @@ import shutil
 import sys
 import time
 
-from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -24,23 +24,15 @@ from textual.widgets import (
 )
 
 from . import hosts
-from .fleet import (
-    Fleet,
-)
-from .hosts import (
-    _ENV,
-    HOSTS_TIMEOUT,
-    REFRESH,
-    SNAPSHOT,
-    WINDOWS_TIMEOUT,
-    _run,
-    load_snapshot,
-    save_snapshot,
-)
+from .config import HOSTS_TIMEOUT, REFRESH, WINDOWS_TIMEOUT
+from .fleet import Fleet, tailscale_note
+from .hosts import _ENV, _run
 from .layout import Layout
 from .preview import (
     Preview,
+    known_panel,
 )
+from .probe import empty_info
 from .routine_actions import (
     RoutineActions,
 )
@@ -54,9 +46,7 @@ from .screens import (
     RoutineTable,
     SessionTable,
 )
-from .session_actions import (
-    SessionActions,
-)
+from .session_actions import SESSION_KEYS, SessionActions
 from .session_filter import (
     FilterInput,
     SessionFilter,
@@ -64,50 +54,15 @@ from .session_filter import (
 from .sessions_view import (
     SessionsView,
 )
+from .snapshot import SNAPSHOT, load_snapshot, save_snapshot
 from .theme import (
     AMBER,
     APP_CSS,
     THEME,
+    cell_text,
 )
 
-# Session-table actions, hidden from the footer while the routines panel has focus.
 TITLE = "tuimux by Ersilia"  # on the sessions frame
-
-
-def tailscale_note(state):
-    """What the sessions frame says when Tailscale shows no tailnet.
-
-    Parameters
-    ----------
-    state : str
-        The engine's ``__tailscale`` answer: "ok", "logged out", "stopped"
-        or "missing".
-
-    Returns
-    -------
-    str
-        The warning and how to fix it; empty when all is well.
-    """
-    return {
-        "logged out": "Tailscale is logged out: run tailscale up",
-        "stopped": "Tailscale is stopped: run tailscale up",
-        "missing": "Tailscale is not installed",
-    }.get(state, "")
-
-
-_SESSION_ACTIONS = {
-    "menu",
-    "window",
-    "rename",
-    "detach",
-    "fit",
-    "browse",
-    "close",
-    "awake",
-    "login",
-    "filter",
-    "next_waiting",
-}
 
 
 class Tuimux(
@@ -147,69 +102,21 @@ class Tuimux(
     def __init__(self):
         super().__init__()
         self.row_meta = []
-        # [(name, is_local, status, lastseen)] from the last host scan
-        self._hosts = []
-        # host -> probe info, filled in incrementally as probes land
-        self._results = {}
-        # hosts with a probe currently in flight (avoid double-probing)
-        self._probing = set()
-        # (host, login) -> monotonic time of the last probe attempt, so a box that
-        # refused SSH is retried only every RECHECK instead of every refresh.
-        self._last_probe = {}
-        # host -> last-known-good session list, kept so an offline machine can
-        # still show what was running. Written only from a reachable probe;
-        # never cleared when a host drops off (in-memory only, lost on restart).
-        self._snap = {}
-        # host -> (monotonic_time, {name: "resumed"|"lost"}): transient verdicts
-        # shown briefly after a machine reconnects, then aged out (RECONCILE_TTL).
-        self._reconcile = {}
-        # host -> its CPU/RAM/GPU (capacity.parse), when each was last read, and
-        # the hosts being read right now
-        self._capacity = {}
-        self._last_capacity = {}
-        self._capacity_busy = set()
         self._table = None  # cached DataTable handle (avoids repeated DOM queries)
+        # each panel keeps its own state (fleet.py, layout.py, preview.py, …)
+        self._init_fleet()
         self._init_layout()
+        self._init_preview()
+        self._init_routines()
         # last paint, for cheap diffing: overall signature, per-row keys, cells
         self._last_sig = None
         self._last_keys = []
         self._last_cells = []
         self._render_pending = False  # a coalesced render is already scheduled
-        # terminal layout: [(win_index, tab_title)] and the window holding us
-        self._windows = []
-        self._self_win = None
-        self._win_index = None  # (windows, self_win, name → labels); see _window_index
-        self._last_input = 0.0  # monotonic time of the last keypress (idle debounce)
-        self._last_refresh = 0.0  # monotonic time of the last actual refresh
-        self._last_windows = 0.0  # monotonic time of the last window/tab scan
-        self._peek_timer = None  # pending debounced preview capture
-        # (host, login, session) -> last pane capture, shown instantly on return
-        self._peek_cache = {}
         # (host, login, session|None) -> (kind, new_name, monotonic start) for an
         # action in flight; the row shows it until a later probe lands.
         self._pending = {}
-        # routines: the registry, run state, names being launched right now, the
-        # registry's mtime (to pick up hand edits), and the panel's last paint
-        self._routines = []
-        self._rmeta = []  # per routines-table row: ("host", name) or ("routine", name)
-        self._rstate = {}
-        self._launching = set()
-        # name -> (monotonic time, reason) of a failed start, for the retry backoff
-        self._failed = {}
-        self._ended_asked = {}  # name -> when we last asked whether its run ended
-        self._claude_where = {}  # host -> where claude lives there ("" = not found)
-        self._routines_mtime = None
-        self._rtable = None
-        self._last_rsig = None
-        self._preview = None  # cached Static handle for the live-preview panel
-        # (host, session) currently mirrored in the preview, or None when the
-        # cursor isn't on a live session. Guards stale peeks and avoids re-peeking
-        # the same row on every re-render — only a real selection change re-kicks.
-        self._preview_key = None
-        # what the bottom panel shows — "preview", "routines" or "none" (v cycles)
-        self._panel = "preview"
         self._status_note = ""  # autostart / mouse state for the sessions border
-        self._tailscale = "ok"  # or why Tailscale shows no tailnet (fleet.py)
         # "mine" = your own machines + hosts you've mapped; "org" = whole tailnet
         # fleet (every owner). o toggles it; session-only, not persisted.
         self._scope = "mine"
@@ -228,11 +135,7 @@ class Tuimux(
         # While the routines panel has focus, the session keys don't apply (and
         # drop out of the footer) — its own n/e/x/space take over.
         focused = self.focused
-        if (
-            action in _SESSION_ACTIONS
-            and focused is not None
-            and focused is self._rtable
-        ):
+        if action in SESSION_KEYS and focused is not None and focused is self._rtable:
             return False
         if action == "to_panel":  # nowhere to go while the routines are hidden
             return self._panel == "routines"
@@ -276,21 +179,16 @@ class Tuimux(
         # remembered sessions as a "stale" result (dimmed, still actionable) that
         # the first real probe replaces.
         hosts, snap, panel = load_snapshot(SNAPSHOT)
-        self._set_panel(panel, save=False)  # reopen in the view you left
+        self._set_panel(known_panel(panel), save=False)  # reopen in the view you left
         if not hosts:
             return
         self._hosts, self._snap = hosts, snap
         for h in hosts:
-            key = (h[0], h[9])
-            if h[2] != "offline" and key in snap:
-                self._results[key] = {
-                    "reachable": True,
-                    "busy": False,
-                    "notmux": False,
-                    "awake": False,
-                    "sessions": snap[key],
-                    "stale": True,
-                }
+            key = (h.name, h.login)
+            if h.status != "offline" and key in snap:
+                self._results[key] = empty_info(
+                    reachable=True, sessions=snap[key], stale=True
+                )
         self._render()
 
     def on_app_focus(self, _event: events.AppFocus):
@@ -454,13 +352,6 @@ class Tuimux(
         if wid:
             _ENV["TUIMUX_SELF_WINID"] = wid
 
-    @staticmethod
-    def _cell(segments):
-        txt = Text()
-        for text, style in segments:
-            txt.append(text, style=style or None)
-        return txt
-
     def _request_render(self):
         # Coalesce bursts of updates (each probe result, each window scan) into a
         # single _view() rebuild. Without this, N probes landing in a cycle trigger
@@ -503,7 +394,7 @@ class Tuimux(
                 old = self._last_cells[r]
                 for c, cell in enumerate(cells):
                     if cell != old[c]:
-                        t.update_cell_at(Coordinate(r, c), self._cell(cell))
+                        t.update_cell_at(Coordinate(r, c), cell_text(cell))
         else:
             prev = t.cursor_row
             sel = self._cur()
@@ -516,7 +407,7 @@ class Tuimux(
                     self._set_columns(t, self._cols)
                 else:
                     t.clear()
-                t.add_rows(tuple(self._cell(c) for c in cells) for cells in cells_only)
+                t.add_rows(tuple(cell_text(c) for c in cells) for cells in cells_only)
             if rows:
                 # keep the cursor on the same logical row, not the same index —
                 # rows shift as machines resolve and sessions come and go.

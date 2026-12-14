@@ -186,7 +186,7 @@ class ShellPool:
 
         Returns
         -------
-        Shell
+        HostShell
             The persistent shell for that machine and user.
         """
         with self._lock:
