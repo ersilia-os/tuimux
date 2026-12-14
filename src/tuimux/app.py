@@ -34,6 +34,7 @@ from .preview import (
     Preview,
     known_panel,
 )
+from .probe import empty_info
 from .routine_actions import (
     RoutineActions,
 )
@@ -277,14 +278,9 @@ class Tuimux(
         for h in hosts:
             key = (h[0], h[9])
             if h[2] != "offline" and key in snap:
-                self._results[key] = {
-                    "reachable": True,
-                    "busy": False,
-                    "notmux": False,
-                    "awake": False,
-                    "sessions": snap[key],
-                    "stale": True,
-                }
+                self._results[key] = empty_info(
+                    reachable=True, sessions=snap[key], stale=True
+                )
         self._render()
 
     def on_app_focus(self, _event: events.AppFocus):

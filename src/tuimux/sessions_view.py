@@ -279,7 +279,7 @@ class SessionsView:
         # Its tmux sessions almost certainly aren't gone — just out of reach
         # until it's back. Show what was last running, dimmed, so you know
         # what's "paused" (truth only becomes knowable at reconnect; see
-        # _reconcile_sessions). Non-interactive: there's nothing to attach.
+        # reconcile_sessions). Non-interactive: there's nothing to attach.
         host, login = key
         for s in self._snap.get(key, []):
             meta = {"host": host, "login": login, "session": s["name"]}

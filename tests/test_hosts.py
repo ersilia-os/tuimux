@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from helpers import _BOX, _ME, _engine_eval, _live, stub_engine
 
-from tuimux import app, config, preview, remote, snapshot
+from tuimux import app, config, preview, probe, remote, snapshot
 from tuimux import hosts as hostmod
 
 
@@ -86,14 +86,14 @@ def test_reconcile_resumed_lost_and_quiet():
     old = [_sess("a", "100"), _sess("b", "200")]
     # a survived (same created), b is gone, c is brand new
     new = [_sess("a", "100"), _sess("c", "300")]
-    assert hostmod._reconcile_sessions(old, new) == {"a": "resumed", "b": "lost"}
+    assert probe.reconcile_sessions(old, new) == {"a": "resumed", "b": "lost"}
     # same name but a new created → the old instance was lost (tmux restarted it)
-    assert hostmod._reconcile_sessions([_sess("a", "100")], [_sess("a", "999")]) == {
+    assert probe.reconcile_sessions([_sess("a", "100")], [_sess("a", "999")]) == {
         "a": "lost"
     }
     # everything survived → all resumed (the happy reconnect case)
-    assert hostmod._reconcile_sessions(old, old) == {"a": "resumed", "b": "resumed"}
-    assert hostmod._reconcile_sessions([], []) == {}
+    assert probe.reconcile_sessions(old, old) == {"a": "resumed", "b": "resumed"}
+    assert probe.reconcile_sessions([], []) == {}
 
 
 def test_kick_rechecks_failed_hosts_sparingly():

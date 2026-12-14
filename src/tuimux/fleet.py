@@ -16,7 +16,8 @@ from .config import (
 from .fmt import (
     _title_parts,
 )
-from .hosts import _ENV, _probe_or_offline, _reconcile_sessions, _run, fetch_hosts
+from .hosts import _ENV, _probe_or_offline, _run, fetch_hosts
+from .probe import reconcile_sessions
 
 
 class Fleet:
@@ -198,9 +199,7 @@ class Fleet:
             # refreshes never flash verdicts; compare against the snapshot taken
             # before it went offline, then refresh the snapshot to the new state.
             if prev is not None and not prev.get("reachable"):
-                verdicts = _reconcile_sessions(
-                    self._snap.get(key, []), info["sessions"]
-                )
+                verdicts = reconcile_sessions(self._snap.get(key, []), info["sessions"])
                 if verdicts:
                     self._reconcile[key] = (time.monotonic(), verdicts)
             self._snap[key] = info["sessions"]
