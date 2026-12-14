@@ -8,7 +8,7 @@
 - **A calmer look.** Everything starts on one column, each frame has room under its title and its column headers, and dialogs look alike. The header bar is gone; the clock is on the frame. (#48)
 - **Unattended routines keep their session.** It no longer closes itself when Claude finishes: `enter` opens it at any time, and THIS RUN reads `done 09:12 ✓ · open`. The next run replaces it. (#49)
 - **Unattended routines wait for the network.** A run that starts with no network (a sleeping laptop wakes briefly now and then) waits for it, a run cut by a network drop is tried again up to three times, and a Mac stays awake while Claude works. (#52)
-- **Interactive routines wait for the network too.** Claude connects its MCP servers and connectors only when it starts, so a routine started before DNS was up (a Mac that just woke, a VPN still connecting) had none of them for the whole session. The session now waits until the API answers, then starts Claude. `ctrl+c` skips the wait.
+- **Interactive routines wait for the network too.** Claude connects its MCP servers and connectors only when it starts, so a routine started before DNS was up (a Mac that just woke, a VPN still connecting) had none of them for the whole session. The session now waits until the API answers, then starts Claude. `ctrl+c` skips the wait. (#55)
 - **Routines on every computer you see.** The routines panel lists the same computers as the sessions table, yours or everyone's after `o`, so `n` on a computer adds a routine there. (#46, #51)
 - **Tailscale logged out or stopped is said.** The frame says so, instead of showing this computer alone. (#50)
 
