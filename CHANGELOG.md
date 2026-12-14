@@ -16,6 +16,7 @@
 - **Unattended routines wait for the network.** A run that starts with no network (a sleeping laptop wakes briefly now and then) waits for it, a run cut by a network drop is tried again up to three times, and a Mac stays awake while Claude works. (#52)
 - **Interactive routines wait for the network too.** Claude connects its MCP servers and connectors only when it starts, so a routine started before DNS was up (a Mac that just woke, a VPN still connecting) had none of them for the whole session. The session now waits until the API answers, then starts Claude. `ctrl+c` skips the wait. (#55)
 - **Routines on every computer you see.** The routines panel lists the same computers as the sessions table, yours or everyone's after `o`, so `n` on a computer adds a routine there. (#46, #51)
+- **Both routine modes look alike.** MODE shows `interactive` and `unattended` in the same dim style; one of them no longer reads like a state. (#54)
 - **Tailscale logged out or stopped is said.** The frame says so, instead of showing this computer alone. (#50)
 
 ## v0.5.5 — 2026-12-05

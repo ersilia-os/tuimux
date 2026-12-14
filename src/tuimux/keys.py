@@ -27,7 +27,7 @@ BROWSER = (
             ("space", "show it on its own, and back (quick look)"),
             ("+  -  0", "on a picture: zoom in, zoom out, the whole picture"),
             ("← → ↑ ↓", "zoomed: move around the picture; otherwise the next file"),
-            ("shift+↑ ↓", "scroll a text preview"),
+            ("shift+↑ ↓", "scroll a text preview (page up and page down: a page)"),
         ),
     ),
     (
@@ -85,6 +85,7 @@ DASHBOARD = (
             ("enter", "run it now, or open its session"),
             ("space", "menu: run, mark done, edit, duplicate, turn off, delete"),
             ("n  e  c  x", "new, edit, duplicate, delete"),
+            ("E", "edit its prompt in $EDITOR"),
             ("d", "mark the current run done"),
         ),
     ),

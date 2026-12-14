@@ -588,7 +588,12 @@ def load_snapshot(path):
     try:
         with open(path) as f:
             data = json.load(f)
-        hosts = [tuple(h) for h in data["hosts"] if len(h) == 11]
+        # rows saved before the relay field (11 items) load with none
+        hosts = [
+            tuple(h) + ("",) * (12 - len(h))
+            for h in data["hosts"]
+            if len(h) in (11, 12)
+        ]
         snap = {}
         for k, sessions in data["snap"].items():
             host, _, login = k.partition("\t")

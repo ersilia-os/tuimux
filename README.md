@@ -19,8 +19,10 @@ it helps others too.
 ## Install
 
 ```sh
-pip install git+https://github.com/ersilia-os/tuimux
+pip install tuimux
 ```
+
+Settings are optional; [`config.example`](config.example) lists them all.
 
 ## Usage
 
@@ -31,11 +33,12 @@ pip install git+https://github.com/ersilia-os/tuimux
 | `tuimux detach` | detach this terminal; the session keeps running |
 | `tuimux autostart on\|off\|status` | auto-tmux every new local terminal |
 | `tuimux mouse on\|off\|status` | tmux mouse mode (wheel scrolls the pane); on by default in the sessions tuimux opens |
-| `tuimux login [host user[,user…]]` | show/set the SSH user(s) per host |
+| `tuimux login [host user[,user…]]` | show/set the SSH user(s) per host (`--add`, `--rm` for one user) |
+| `tuimux init <host>` | make a remote computer attach to tmux on SSH login (asks first) |
 | `tuimux devices` | list every device in the tailnet |
 | `tuimux doctor` | check your setup |
 
-Everything else happens inside the dashboard. `enter` opens a session; `space` opens the menu of a session (new window, rename, detach, fit to your terminal, close) or of a computer (files, new session, keep awake, SSH user). `/` filters the table as you type and `j` jumps to the next session waiting on you. `b` browses the files of a session's folder, or of a computer from its header row; see [Files](#files). `?` lists every key.
+Everything else happens inside the dashboard. `enter` opens a session; `space` opens the menu of a session (new window, rename, detach, fit to your terminal, close) or of a computer (files, new session, keep awake, SSH user, Tailscale console). `/` filters the table as you type and `j` jumps to the next session waiting on you. `b` browses the files of a session's folder, or of a computer from its header row; see [Files](#files). `?` lists every key.
 
 The table fits the window: narrow windows drop the less important columns first. `online · relay` marks a computer reached through a Tailscale relay, which makes it slow. If Tailscale is logged out (its key expires now and then) or stopped, the frame says so instead of showing this computer alone. A live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it; `tab` moves between the sessions and the routines). The `CPU · RAM · GPU` column says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free` for several cards), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
 
@@ -75,7 +78,7 @@ They live in `~/.config/tuimux/routines.toml`:
 ```toml
 [[routine]]
 name = "lit-digest"
-host = "miquel-macmini"
+host = "macmini"
 login = ""
 folder = "~/Documents/GitHub/ersilia-skills"
 schedule = "weekly mon 09:00"   # daily 09:00 · weekdays 09:00 · monthly 1 09:00 · every 6h

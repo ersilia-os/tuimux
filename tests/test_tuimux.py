@@ -889,9 +889,9 @@ def test_window_locs_handles_terminal_app_decorations():
     # session as its own window, so they read "other window", never "this window".)
     a = app.Tuimux()
     a._windows = [
-        ("1", "miquel — tuimux — -zsh — 80×24"),  # the dashboard itself
-        ("2", "miquel — main · zsh — tmux — 80×24"),
-        ("3", "miquel — build · vim — tmux — 120×40"),
+        ("1", "dana — tuimux — -zsh — 80×24"),  # the dashboard itself
+        ("2", "dana — main · zsh — tmux — 80×24"),
+        ("3", "dana — build · vim — tmux — 120×40"),
     ]
     a._self_win = "1"
     assert a._window_locs("main") == ["other window"]
@@ -950,7 +950,7 @@ def _session(name, **kw):
 
 def test_session_rows_are_plain_and_only_the_machine_is_coloured():
     base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
-    hosts = [("rem", False, "online", "", "compute", "arnau", "", True, "#abcdef")]
+    hosts = [("rem", False, "online", "", "compute", "carl", "", True, "#abcdef")]
     results = {
         "rem": {
             **base,
@@ -979,7 +979,7 @@ def test_session_rows_are_plain_and_only_the_machine_is_coloured():
 
 def test_waiting_agent_is_amber_working_is_not():
     base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
-    hosts = [("rem", False, "online", "", "compute", "arnau", "", True, "#abcdef")]
+    hosts = [("rem", False, "online", "", "compute", "carl", "", True, "#abcdef")]
     results = {
         "rem": {
             **base,
@@ -1055,18 +1055,18 @@ def _engine_dry(args, env=None):
 
 def test_linux_gnome_tab():
     out = _engine_dry(
-        ["__open", "tab", "macmini", "mduran", "main", "attach"],
+        ["__open", "tab", "macmini", "alma", "main", "attach"],
         {"TUIMUX_TERM": "gnome"},
     )
     assert (
         out.strip()
-        == f"[dry-run] gnome-terminal --tab -- bash {hostmod.ENGINE} __attach macmini mduran main attach"
+        == f"[dry-run] gnome-terminal --tab -- bash {hostmod.ENGINE} __attach macmini alma main attach"
     )
 
 
 def test_linux_gnome_window_carries_identity_and_quotes_spaces():
     out = _engine_dry(
-        ["__open", "window", "macmini", "mduran", "weird name", "attach"],
+        ["__open", "window", "macmini", "alma", "weird name", "attach"],
         {"TUIMUX_TERM": "gnome", "TUIMUX_SELF_HOST": "mybox"},
     )
     assert "gnome-terminal --window -- env TUIMUX_SELF_HOST=mybox bash" in out
@@ -1074,10 +1074,10 @@ def test_linux_gnome_window_carries_identity_and_quotes_spaces():
 
 
 def test_linux_ptyxis_tab_and_window():
-    args = ["macmini", "mduran", "main", "attach"]
+    args = ["macmini", "alma", "main", "attach"]
     tab = _engine_dry(["__open", "tab", *args], {"TUIMUX_TERM": "ptyxis"})
     win = _engine_dry(["__open", "window", *args], {"TUIMUX_TERM": "ptyxis"})
-    tail = f"-- bash {hostmod.ENGINE} __attach macmini mduran main attach"
+    tail = f"-- bash {hostmod.ENGINE} __attach macmini alma main attach"
     assert tab.strip() == f"[dry-run] ptyxis --tab {tail}"
     assert win.strip() == f"[dry-run] ptyxis --new-window {tail}"
 
@@ -1087,7 +1087,7 @@ def test_linux_ghostty_opens_a_window_for_tab_and_window():
     # `sh -c` word: Ghostty appends an argument of its own after it.
     for mode in ("tab", "window"):
         out = _engine_dry(
-            ["__open", mode, "macmini", "mduran", "weird name", "attach"],
+            ["__open", mode, "macmini", "alma", "weird name", "attach"],
             # no autostart block → no tab hand-off → never asks a real Ghostty
             {
                 "TUIMUX_TERM": "ghostty",
@@ -1232,7 +1232,7 @@ def test_linux_missing_terminal_is_an_error_not_silence():
             "__open",
             "tab",
             "macmini",
-            "mduran",
+            "alma",
             "main",
             "attach",
         ],
@@ -1252,34 +1252,34 @@ def test_linux_missing_terminal_is_an_error_not_silence():
 
 def test_linux_custom_template_wraps_via_sh():
     out = _engine_dry(
-        ["__open", "tab", "macmini", "mduran", "main", "attach"],
+        ["__open", "tab", "macmini", "alma", "main", "attach"],
         {"TUIMUX_TERM_CMD": "kitty -e sh -c {cmd}"},
     )
     assert out.startswith("[dry-run] sh -c ")
     # {cmd} expanded to the engine invocation, wrapped for the user's terminal
-    for piece in ("kitty", "__attach", "macmini", "mduran", "main"):
+    for piece in ("kitty", "__attach", "macmini", "alma", "main"):
         assert piece in out
 
 
 def test_linux_generic_terminal_window_only():
     out = _engine_dry(
-        ["__open", "window", "macmini", "mduran", "main", "new"],
+        ["__open", "window", "macmini", "alma", "main", "new"],
         {"TUIMUX_TERM": "generic", "TERMINAL": "alacritty"},
     )
     assert (
         out.strip()
-        == f"[dry-run] alacritty -e bash {hostmod.ENGINE} __attach macmini mduran main new"
+        == f"[dry-run] alacritty -e bash {hostmod.ENGINE} __attach macmini alma main new"
     )
 
 
 def test_linux_wayland_auto_falls_through_to_new_surface():
     # Wayland blocks jump-to-window, so `auto` can't focus → opens a fresh tab.
     out = _engine_dry(
-        ["__open", "auto", "macmini", "mduran", "happy-curie", "attach"],
+        ["__open", "auto", "macmini", "alma", "happy-curie", "attach"],
         {"TUIMUX_TERM": "gnome", "XDG_SESSION_TYPE": "wayland"},
     )
     assert "[dry-run] gnome-terminal --tab -- bash" in out
-    assert "__attach macmini mduran happy-curie attach" in out
+    assert "__attach macmini alma happy-curie attach" in out
 
 
 # ---- new-tab targeting (engine.sh) ------------------------------------------
@@ -1467,14 +1467,14 @@ def test_peek_with_missing_args_is_an_empty_noop():
 # ---- per-host logins + org fleet (engine.sh) --------------------------------
 # A fake `tailscale` (function on PATH-less shell) emitting a canned multi-owner
 # status, so discovery/hosts_data can be exercised without a real tailnet. Self is
-# me@ at 100.0.0.1; herbert/curie are arnau@; phone is an iOS consumer.
+# me@ at 100.0.0.1; herbert/curie are carl@; phone is an iOS consumer.
 _TS_STUB = r"""tailscale(){ case "$1" in
   ip) echo 100.0.0.1 ;;
   status) cat <<'EOF'
 100.0.0.1  mybox     me@      linux  -
-100.0.0.2  herbert   arnau@   linux  -
+100.0.0.2  herbert   carl@   linux  -
 100.0.0.3  phone     me@      iOS    -
-100.0.0.4  curie     arnau@   macOS  offline, last seen 2h ago
+100.0.0.4  curie     carl@   macOS  offline, last seen 2h ago
 EOF
   ;; esac; }; """
 
@@ -1523,33 +1523,33 @@ def _engine_out(args, env=None):
 
 
 def test_login_for_resolves_mapping_else_default():
-    env = {"TUIMUX_LOGINS": "herbert=mduran nebula=arnaul", "USER": "miquel"}
-    assert _engine_out(["__loginfor", "herbert"], env).strip() == "mduran"
-    assert _engine_out(["__loginfor", "nebula"], env).strip() == "arnaul"
-    assert _engine_out(["__loginfor", "macmini"], env).strip() == "miquel"  # fallback
+    env = {"TUIMUX_LOGINS": "herbert=alma nebula=carol", "USER": "dana"}
+    assert _engine_out(["__loginfor", "herbert"], env).strip() == "alma"
+    assert _engine_out(["__loginfor", "nebula"], env).strip() == "carol"
+    assert _engine_out(["__loginfor", "macmini"], env).strip() == "dana"  # fallback
 
 
 def test_login_cli_set_list_rm_and_validation():
     with tempfile.TemporaryDirectory() as d:
         cfg = os.path.join(d, "config")
-        env = {"TUIMUX_CONFIG": cfg, "USER": "miquel"}
-        _engine_out(["login", "herbert", "mduran"], env)
-        _engine_out(["login", "nebula", "mduran"], env)
+        env = {"TUIMUX_CONFIG": cfg, "USER": "dana"}
+        _engine_out(["login", "herbert", "alma"], env)
+        _engine_out(["login", "nebula", "alma"], env)
         txt = Path(cfg).read_text()
         assert txt.count("TUIMUX_LOGINS=") == 1  # one line, never duplicated
-        assert "herbert=mduran" in txt and "nebula=mduran" in txt
+        assert "herbert=alma" in txt and "nebula=alma" in txt
         # replacing a host rewrites its token in place, still one line
-        _engine_out(["login", "herbert", "mfrigola"], env)
+        _engine_out(["login", "herbert", "anna"], env)
         txt = Path(cfg).read_text()
         assert txt.count("TUIMUX_LOGINS=") == 1
-        assert "herbert=mfrigola" in txt and "herbert=mduran" not in txt
+        assert "herbert=anna" in txt and "herbert=alma" not in txt
         # list shows the current mappings
         listing = _engine_out(["login"], env)
-        assert "herbert" in listing and "mfrigola" in listing
+        assert "herbert" in listing and "anna" in listing
         # --rm drops just that one
         _engine_out(["login", "--rm", "herbert"], env)
         txt = Path(cfg).read_text()
-        assert "herbert=" not in txt and "nebula=mduran" in txt
+        assert "herbert=" not in txt and "nebula=alma" in txt
         # an invalid token is rejected and leaves the config untouched
         before = Path(cfg).read_text()
         r = subprocess.run(
@@ -1575,7 +1575,7 @@ def test_discover_returns_all_online_regardless_of_scope():
 def test_discover_includes_mapped_foreign_host():
     # A teammate-owned host you've mapped a login for shows up even in mine scope.
     mine = _engine_eval(
-        "discover_hosts", env={"TUIMUX_LOGINS": "herbert=mduran"}, scope="mine"
+        "discover_hosts", env={"TUIMUX_LOGINS": "herbert=alma"}, scope="mine"
     ).split()
     assert "herbert" in mine
 
@@ -1591,7 +1591,7 @@ def test_hosts_data_columns_owner_mapping_probe():
     # foreign, unmapped, but online + compute → now probeable (access is discovered
     # by trying); owner recorded, mapping still empty
     assert (
-        by["herbert"][5] == "arnau"
+        by["herbert"][5] == "carl"
         and by["herbert"][6] == ""
         and by["herbert"][7] == "1"
     )
@@ -1602,11 +1602,11 @@ def test_hosts_data_columns_owner_mapping_probe():
     rows2 = [
         ln.split("\t")
         for ln in _engine_eval(
-            "hosts_data", env={"TUIMUX_LOGINS": "herbert=mduran"}, scope="org"
+            "hosts_data", env={"TUIMUX_LOGINS": "herbert=alma"}, scope="org"
         ).splitlines()
     ]
     h = {r[0]: r for r in rows2}["herbert"]
-    assert h[6] == "mduran" and h[7] == "1"
+    assert h[6] == "alma" and h[7] == "1"
 
 
 def _view_org(hosts, results):
@@ -1627,11 +1627,11 @@ def test_view_user_column_shows_owner_and_login():
             "online",
             "",
             "compute",
-            "miquel",
+            "dana",
             "",
             True,
             "#34d8b1",
-            "mduranfrigola",
+            "alice",
         ),
         (
             "herbert",
@@ -1639,11 +1639,11 @@ def test_view_user_column_shows_owner_and_login():
             "online",
             "",
             "compute",
-            "arnau",
+            "carl",
             "",
             False,
             "#73ccde",
-            "mduranfrigola",
+            "alice",
         ),
         (
             "pujarnol",
@@ -1652,10 +1652,10 @@ def test_view_user_column_shows_owner_and_login():
             "",
             "compute",
             "gemma",
-            "mduran",
+            "alma",
             True,
             "#d573de",
-            "mduran",
+            "alma",
         ),
     ]
     results = {
@@ -1677,11 +1677,11 @@ def test_view_user_column_shows_owner_and_login():
 
     # OWNER column = tailnet account (shown as "handle@"); SSH USER = login we use.
     # local: owner in one column, our login in the other
-    assert owner_of("mybox") == "miquel@" and user_of("mybox") == "mduranfrigola"
+    assert owner_of("mybox") == "dana@" and user_of("mybox") == "alice"
     # unmapped foreign (no account): owner shown, SSH USER blank
-    assert owner_of("herbert") == "arnau@" and user_of("herbert") == ""
+    assert owner_of("herbert") == "carl@" and user_of("herbert") == ""
     # mapped foreign: owner + the login we connect as, each in its own column
-    assert owner_of("pujarnol") == "gemma@" and user_of("pujarnol") == "mduran"
+    assert owner_of("pujarnol") == "gemma@" and user_of("pujarnol") == "alma"
     # herbert has no probe result here → shown as "checking…", SSH USER blank
     herbert = cells_of("herbert")
     assert "checking…" in _cell_text(herbert[1])
@@ -1692,9 +1692,9 @@ def test_owner_and_login_cells_split():
     login_cell = app.Tuimux._login_cell
     # OWNER: "handle@" on the primary row (domain dropped whether given a bare
     # handle or a full email); blank on secondary sub-rows / when unknown
-    assert owner_cell("miquel", True) == (("miquel@", "dim"),)
-    assert owner_cell("miquel@ersilia.io", True) == (("miquel@", "dim"),)
-    assert owner_cell("miquel", False) == ()
+    assert owner_cell("dana", True) == (("dana@", "dim"),)
+    assert owner_cell("dana@example.org", True) == (("dana@", "dim"),)
+    assert owner_cell("dana", False) == ()
     assert owner_cell("", True) == ()
     # tag-owned nodes are not accounts: rendered bare, never "tag:dev@"
     assert owner_cell("tag:dev", True) == (("tag:dev", "dim"),)
@@ -1704,13 +1704,11 @@ def test_owner_and_login_cells_split():
     assert owner_cell("tag:dev", False) == ()
     # SSH USER (login, confirmed, mapping): show only when it's a real account —
     # a box we reached (confirmed), or one you've explicitly mapped a login for.
-    assert login_cell("mduranfrigola", True, "") == (
-        ("mduranfrigola", "dim"),
-    )  # reached
-    assert login_cell("mduranfrigola", False, "mduranfrigola") == (
-        ("mduranfrigola", "dim"),
+    assert login_cell("alice", True, "") == (("alice", "dim"),)  # reached
+    assert login_cell("alice", False, "alice") == (
+        ("alice", "dim"),
     )  # explicitly mapped
-    assert login_cell("mduranfrigola", False, "") == ()  # speculative default → hidden
+    assert login_cell("alice", False, "") == ()  # speculative default → hidden
     assert login_cell("", True, "") == ()
 
 
@@ -1775,7 +1773,7 @@ def test_offline_host_with_probe_zero_renders_offline():
 
 
 def test_view_org_unmapped_row_is_login_actionable():
-    hosts = [("herbert", False, "online", "", "compute", "arnau", "", False)]
+    hosts = [("herbert", False, "online", "", "compute", "carl", "", False)]
     rows = _view_org(hosts, {})
     _cells, meta = rows[0]
     assert meta["host"] == "herbert" and meta["action"] == "machine"
@@ -1837,7 +1835,7 @@ def test_hosts_data_emits_color_column():
 def test_view_uses_engine_color_for_machine_header():
     # The dashboard must paint the header with the engine-supplied colour (so it
     # matches the tmux bar), not recompute its own.
-    hosts = [("rem", False, "online", "", "compute", "arnau", "", True, "#abcdef")]
+    hosts = [("rem", False, "online", "", "compute", "carl", "", True, "#abcdef")]
     base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
     rows = _view_for(hosts, {"rem": {**base, "sessions": []}})
     header = rows[0][0]
@@ -1849,24 +1847,21 @@ def test_view_uses_engine_color_for_machine_header():
 def test_login_cli_comma_list_add_and_rm_one_user():
     with tempfile.TemporaryDirectory() as d:
         cfg = os.path.join(d, "config")
-        env = {"TUIMUX_CONFIG": cfg, "USER": "miquel"}
+        env = {"TUIMUX_CONFIG": cfg, "USER": "dana"}
         # set a two-user list; first is the primary
-        _engine_out(["login", "splunk", "mduranfrigola,gturon"], env)
-        assert "splunk=mduranfrigola,gturon" in Path(cfg).read_text()
-        assert _engine_out(["__loginfor", "splunk"], env).strip() == "mduranfrigola"
-        assert (
-            _engine_out(["__loginsfor", "splunk"], env).strip()
-            == "mduranfrigola,gturon"
-        )
+        _engine_out(["login", "splunk", "alice,bob"], env)
+        assert "splunk=alice,bob" in Path(cfg).read_text()
+        assert _engine_out(["__loginfor", "splunk"], env).strip() == "alice"
+        assert _engine_out(["__loginsfor", "splunk"], env).strip() == "alice,bob"
         # --add appends (and dedups)
-        _engine_out(["login", "--add", "splunk", "marina"], env)
-        _engine_out(["login", "--add", "splunk", "gturon"], env)  # dup → no-op
-        assert "splunk=mduranfrigola,gturon,marina" in Path(cfg).read_text()
+        _engine_out(["login", "--add", "splunk", "erin"], env)
+        _engine_out(["login", "--add", "splunk", "bob"], env)  # dup → no-op
+        assert "splunk=alice,bob,erin" in Path(cfg).read_text()
         # --rm one user keeps the rest; removing the last drops the token entirely
-        _engine_out(["login", "--rm", "splunk", "gturon"], env)
-        assert "splunk=mduranfrigola,marina" in Path(cfg).read_text()
-        _engine_out(["login", "--rm", "splunk", "mduranfrigola"], env)
-        _engine_out(["login", "--rm", "splunk", "marina"], env)
+        _engine_out(["login", "--rm", "splunk", "bob"], env)
+        assert "splunk=alice,erin" in Path(cfg).read_text()
+        _engine_out(["login", "--rm", "splunk", "alice"], env)
+        _engine_out(["login", "--rm", "splunk", "erin"], env)
         assert "splunk=" not in Path(cfg).read_text()
 
 
@@ -1878,7 +1873,7 @@ def test_login_cli_rejects_duplicate_user_list():
             ["bash", hostmod.ENGINE, "login", "splunk", "a,a"],
             capture_output=True,
             text=True,
-            env={**os.environ, "TUIMUX_CONFIG": cfg, "USER": "miquel"},
+            env={**os.environ, "TUIMUX_CONFIG": cfg, "USER": "dana"},
         )
         assert r.returncode != 0
         assert (Path(cfg).read_text() if os.path.exists(cfg) else "") == before
@@ -1889,15 +1884,15 @@ def test_hosts_data_fans_out_multiple_logins():
         ln.split("\t")
         for ln in _engine_eval(
             "hosts_data",
-            env={"TUIMUX_LOGINS": "herbert=mduran,gturon", "USER": "me"},
+            env={"TUIMUX_LOGINS": "herbert=alma,bob", "USER": "me"},
             scope="org",
         ).splitlines()
     ]
     herbert = [r for r in rows if r[0] == "herbert"]
     assert len(herbert) == 2  # one row per mapped login
     # login (col 10) + mapping (col 7) + primary (col 11) per row
-    assert [r[9] for r in herbert] == ["mduran", "gturon"]
-    assert [r[6] for r in herbert] == ["mduran", "gturon"]
+    assert [r[9] for r in herbert] == ["alma", "bob"]
+    assert [r[6] for r in herbert] == ["alma", "bob"]
     assert [r[10] for r in herbert] == ["1", "0"]  # first is primary
     assert all(r[7] == "1" for r in herbert)  # both probed
 
@@ -1919,7 +1914,7 @@ def test_hosts_data_offline_and_consumer_do_not_fan_out():
 
 def test_view_secondary_login_is_a_subrow_with_its_own_sessions():
     base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
-    # same host, two logins: primary mduran + secondary gturon (11-col tuples)
+    # same host, two logins: primary alma + secondary bob (11-col tuples)
     hosts = [
         (
             "herbert",
@@ -1927,11 +1922,11 @@ def test_view_secondary_login_is_a_subrow_with_its_own_sessions():
             "online",
             "",
             "compute",
-            "arnau@ersilia.io",
-            "mduran",
+            "carl@ersilia.io",
+            "alma",
             True,
             "#abcdef",
-            "mduran",
+            "alma",
             True,
         ),
         (
@@ -1940,11 +1935,11 @@ def test_view_secondary_login_is_a_subrow_with_its_own_sessions():
             "online",
             "",
             "compute",
-            "arnau@ersilia.io",
-            "gturon",
+            "carl@ersilia.io",
+            "bob",
             True,
             "#abcdef",
-            "gturon",
+            "bob",
             False,
         ),
     ]
@@ -1952,15 +1947,15 @@ def test_view_secondary_login_is_a_subrow_with_its_own_sessions():
     a._scope = "org"
     a._hosts = hosts
     a._results = {
-        ("herbert", "mduran"): {**base, "sessions": [_session("m1")]},
-        ("herbert", "gturon"): {**base, "sessions": [_session("g1")]},
+        ("herbert", "alma"): {**base, "sessions": [_session("m1")]},
+        ("herbert", "bob"): {**base, "sessions": [_session("g1")]},
     }
     rows = a._view()
     metas = [m for _, m in rows]
     # each session row carries the login it belongs to
     m1 = next(m for m in metas if m.get("session") == "m1")
     g1 = next(m for m in metas if m.get("session") == "g1")
-    assert m1["login"] == "mduran" and g1["login"] == "gturon"
+    assert m1["login"] == "alma" and g1["login"] == "bob"
     # the secondary header is a sub-row of the machine (not marked primary): it
     # groups under the host in NAME and carries its login in the SSH USER column.
     user_col = theme._COLS.index("user")
@@ -1968,7 +1963,7 @@ def test_view_secondary_login_is_a_subrow_with_its_own_sessions():
         c for c, m in rows if m.get("action") == "machine" and not m.get("primary")
     )
     assert "herbert" in _cell_text(sub[0])
-    assert _cell_text(sub[user_col]) == "gturon"
+    assert _cell_text(sub[user_col]) == "bob"
 
 
 def test_folder_cell_shows_last_component():
@@ -2006,7 +2001,7 @@ def _acc_hosts():
             "online",
             "",
             "compute",
-            "arnau",
+            "carl",
             "",
             True,
             "#222",
@@ -2235,7 +2230,7 @@ def test_kick_rechecks_failed_hosts_sparingly():
         "online",
         "",
         "compute",
-        "arnau",
+        "carl",
         "",
         True,
         "#fff",
@@ -2593,9 +2588,12 @@ def test_snapshot_round_trip_and_corrupt_file():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "sub", "snapshot.json")
         snap = {("box", "u"): [_live("s", created="0")]}
-        hostmod.save_snapshot(path, [_ME, _BOX], snap, "routines")
+        # a row as fetch_hosts builds it (12 fields, the relay last), and one
+        # saved before that field existed, which loads with no relay
+        relayed = (*_BOX, "fra")
+        hostmod.save_snapshot(path, [_ME, relayed], snap, "routines")
         saved, got, panel = hostmod.load_snapshot(path)
-        assert saved == [_ME, _BOX] and panel == "routines"
+        assert saved == [(*_ME, ""), relayed] and panel == "routines"
         assert [x["name"] for x in got[("box", "u")]] == ["s"]
         assert got[("box", "u")][0]["uptime"].endswith("d")  # recomputed
         with open(path, "w") as f:
@@ -3356,7 +3354,7 @@ def test_layout_hides_columns_that_say_one_thing():
         return (tuple(cells), {})
 
     assert not layout._varies([row("me@"), row(""), row("me@")], owner)
-    assert layout._varies([row("me@"), row("arnau@")], owner)
+    assert layout._varies([row("me@"), row("carl@")], owner)
 
 
 def test_computer_menu_and_relay_marker():
@@ -3722,8 +3720,8 @@ def test_unattended_run_that_ended_shows_done_and_stays_open():
 
 def test_routines_list_the_same_computers_as_the_sessions():
     mine = ("mine", False, "offline", "2h ago", "compute", "me", "", False, "", "u")
-    theirs = ("theirs", False, "online", "", "compute", "arnau", "", True, "", "u")
-    shared = ("shared", False, "online", "", "compute", "arnau", "", True, "", "u")
+    theirs = ("theirs", False, "online", "", "compute", "carl", "", True, "", "u")
+    shared = ("shared", False, "online", "", "compute", "carl", "", True, "", "u")
     me = ("me", True, "online", "", "compute", "me", "", True, "", "u")
     a = app.Tuimux()
     a._hosts = [me, mine, theirs, shared]
@@ -4242,10 +4240,10 @@ def test_thumb_script_makes_a_small_copy_or_says_it_cannot():
 
 def test_new_session_can_start_in_a_folder():
     out = _engine_dry(
-        ["__open", "tab", "macmini", "mduran", "__NEW__", "new", "/data/my runs"],
+        ["__open", "tab", "macmini", "alma", "__NEW__", "new", "/data/my runs"],
         {"TUIMUX_TERM": "gnome"},
     )
-    assert "__attach macmini mduran __NEW__ new" in out and "/data/my" in out
+    assert "__attach macmini alma __NEW__ new" in out and "/data/my" in out
     with tempfile.TemporaryDirectory() as d:
         log, stub = os.path.join(d, "log"), os.path.join(d, "tmux")
         with open(stub, "w") as f:
