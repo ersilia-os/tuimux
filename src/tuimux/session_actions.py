@@ -38,20 +38,20 @@ def _session_options(meta):
     """
     if meta["action"] != "attach":
         return [
-            ("↵  new tab", "open"),
-            ("⊕  new window", "window"),
-            ("✎  name & create", "rename"),
+            ("↵  in a tab", "open"),
+            ("⊕  in a window", "window"),
+            ("✎  name it first", "rename"),
         ]
     opened = meta.get("open")
     opts = [
-        ("↵  go to its tab" if opened else "↵  open in a new tab", "open"),
-        ("⊕  open in a new window", "window"),
+        ("↵  go to its tab" if opened else "↵  open in a tab", "open"),
+        ("⊕  open in a window", "window"),
         ("✎  rename", "rename"),
     ]
     if opened:  # only meaningful when it's actually open
-        opts.append(("⏏  detach (close its tab, keep running)", "detach"))
-        opts.append(("⤢  fit to the terminal (clear the dots)", "fit"))
-    opts.append(("✕  close (kill session)", "close"))
+        opts.append(("⏏  detach", "detach"))
+        opts.append(("⤢  fit to this terminal", "fit"))
+    opts.append(("✕  close", "close"))
     return opts
 
 
@@ -70,14 +70,14 @@ def _machine_options(meta):
     """
     opts = []
     if meta["action"] == "machine":
-        awake = "☕  let it sleep again" if meta.get("awake") else "☕  keep it awake"
+        awake = "☕  let it sleep" if meta.get("awake") else "☕  keep awake"
         opts = [
-            ("▤  browse its files", "browse"),
-            ("＋  new session", "new"),
+            ("▤  files", "browse"),
+            ("+  new session", "new"),
             (awake, "awake"),
         ]
-    opts.append(("@  set the SSH user", "login"))
-    opts.append(("⌂  Tailscale console (in the browser)", "console"))
+    opts.append(("@  SSH user", "login"))
+    opts.append(("⌂  Tailscale console", "console"))
     return opts
 
 
@@ -145,9 +145,12 @@ class SessionActions:
 
     # ---- actions ----
     def on_data_table_row_selected(self, event):
-        """Enter: open the session, or run the routine."""
+        """Enter: open the session, or run the routine (or add one)."""
         if event.data_table is self._rtable:
-            self.action_routine_run()
+            if (self._cur_rmeta() or ("",))[0] == "new":  # "＋ new routine"
+                self.action_routine_new()
+            else:
+                self.action_routine_run()
         else:
             self.action_open()
 
@@ -269,7 +272,8 @@ class SessionActions:
 
         self.push_screen(
             Confirm(
-                f"Shut down “{m['session']}” on {m['host']}?\nEverything running in it is killed."
+                f"Close “{m['session']}” on {m['host']}?\nEverything running in it stops.",
+                "✕  close it",
             ),
             done,
         )
@@ -288,7 +292,7 @@ class SessionActions:
                     )
                     self._after_open()
 
-            self.push_screen(Ask("Name for the new session:"), made)
+            self.push_screen(Ask("New session", placeholder="name"), made)
         else:
 
             def renamed(name):
@@ -297,7 +301,7 @@ class SessionActions:
                         "rename", m["host"], m.get("login", ""), m["session"], name
                     )
 
-            self.push_screen(Ask(f"Rename “{m['session']}” to:", m["session"]), renamed)
+            self.push_screen(Ask(f"Rename {m['session']}", m["session"]), renamed)
 
     def action_console(self):
         """Open the Tailscale admin console in the browser."""
@@ -349,8 +353,9 @@ class SessionActions:
 
         self.push_screen(
             Ask(
-                f"SSH login(s) for {host} — comma-separated, blank = default:",
+                f"SSH user on {host}",
                 current,
+                placeholder="your default; several: a,b",
             ),
             chosen,
         )

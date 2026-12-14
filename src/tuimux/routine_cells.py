@@ -174,10 +174,10 @@ def _routine_options(r, open_run, finished=False):
     """
     opts = [("↵  open its session", "run")] if open_run else [("↵  run now", "run")]
     if open_run and finished:
-        opts.append(("↻  run again now", "again"))
-        opts.append(("✕  close its session", "done"))
+        opts.append(("↻  run again", "again"))
+        opts.append(("⏏  close its session", "done"))
     elif open_run:
-        opts.append(("✓  mark done (close the run)", "done"))
+        opts.append(("✓  mark done", "done"))
     opts += [
         ("✎  edit", "edit"),
         ("⧉  duplicate", "copy"),

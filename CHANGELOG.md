@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Shorter dialogs.** The routine form asks for less: the SSH login and the “done?” box leave it (both stay in `routines.toml`), the tools box shows only for an allow list, and the line about `claude` shows only when something is wrong. Menus, confirmations and prompts lose their explanations, one action has one name (`close`, `detach`, `SSH user`), and the help screens use a few words per key.
+- **`＋ new routine`.** Each computer in the routines panel ends with this row, as the sessions table ends with `＋ new session`; `enter` on it opens the form.
 - **Unattended routines can do their work.** A new `permissions` setting per routine: `auto` runs Claude in its auto mode (safe actions go ahead, risky ones are refused); `allow list` keeps the old behaviour, where every tool outside `allow` is refused. New routines use `auto`, and so does an existing unattended routine with an empty allow list, which could do nothing before.
 - **You see an unattended run working.** Its session shows each tool Claude calls and what it says, as it happens, instead of nothing until the end. This needs `python3` on that computer.
 - **A run that had tools refused shows as failed.** THIS RUN reads `failed 08:00 · tools refused` and the card names the tools, instead of `done ✓`.

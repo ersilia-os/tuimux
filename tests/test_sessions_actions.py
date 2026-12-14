@@ -118,7 +118,7 @@ def test_computer_menu_and_relay_marker():
 
     up = session_actions._machine_options({"action": "machine", "awake": False})
     assert [act for _, act in up] == ["browse", "new", "awake", "login", "console"]
-    assert "keep it awake" in up[2][0]
+    assert "keep awake" in up[2][0]
     kept = session_actions._machine_options({"action": "machine", "awake": True})
     assert "sleep" in kept[2][0]
     # a computer you can't use: only what could fix that
