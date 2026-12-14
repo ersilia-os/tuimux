@@ -71,7 +71,7 @@ def _row(entry, now=None):
 
 
 def count(entries, shown):
-    """ "24 items · 3 hidden" for a folder's entries and how many are listed."""
+    """ "24 items · 3 not shown" for a folder's entries and how many are listed."""
     n = len(shown)
     text = f"{n} item{'' if n == 1 else 's'}"
     rest = len(entries) - n

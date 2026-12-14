@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """tuimux — a Textual dashboard for tmux sessions across your tailnet.
 
-The heavy lifting (Tailscale discovery, tmux/ssh probing, terminal tab spawning,
-keep-awake, claude/state detection) lives in the bundled `engine.sh`; this is
-purely the front-end, calling it for data and actions.
+The bundled `engine.sh` does what touches the computers: Tailscale discovery,
+the tmux and ssh scripts, terminal tabs, keep-awake. This module is the app
+itself: its lifecycle and the painting of the sessions table. The panels are
+mixins, each in its own module (see CLAUDE.md, Architecture).
 """
 
 import os

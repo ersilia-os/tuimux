@@ -304,6 +304,5 @@ def _probe_or_offline(h):
     h = Host.of(h)
     if h.status == "offline":
         # Tailscale already reports it down — skip the SSH probe (and its timeout).
-        info = empty_info(lastseen=h.lastseen)
-        return (h, info)
-    return (h, probe(h.name, h.login))
+        return empty_info(lastseen=h.lastseen)
+    return probe(h.name, h.login)

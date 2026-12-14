@@ -1,4 +1,7 @@
-"""The routines panel: its rows, status words, detail card and actions."""
+"""The routines panel: its rows, its detail card and the scheduler.
+
+The status words are in `routine_cells.py`, the keys in `routine_actions.py`.
+"""
 
 import os
 import time
@@ -33,7 +36,7 @@ ENDED_EVERY = 15
 
 
 class RoutinesPanel:
-    """The routines panel's state, rendering and actions (mixed into Tuimux)."""
+    """The routines panel's state, rendering and scheduling (mixed into Tuimux)."""
 
     def _init_routines(self):
         """The state `Tuimux.__init__` sets up for the routines."""

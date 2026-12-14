@@ -1,13 +1,13 @@
 """Routines: Claude prompts you run on a schedule, each on one fixed computer.
 
-The registry is a hand-editable TOML file of ``[[routine]]`` tables (name,
-host, login, folder, schedule, enabled, ask_done, mode, allow, prompt). Run history lives apart from
-it, in a small JSON state file, so the registry stays purely yours. Per
-routine: ``since`` (when it was added), ``last`` (when its current run
-started), ``opened`` (whether you've joined that run), ``done`` (when it was
-finished, or null while it isn't) and ``runs`` — the last `HISTORY` runs. A routine is due relative to its last run, or
-to when it was added if it never ran — so adding one never fires it at once. Schedules
-are short phrases in local time — see `parse`.
+The registry is a hand-editable TOML file of ``[[routine]]`` tables (see
+`FIELDS`). Run history lives apart from it, in a small JSON state file, so
+the registry stays purely yours. Per routine: ``since`` (when it was added),
+``last`` (when its current run started), ``opened`` (whether you've joined
+that run), ``done`` (when it was finished, or null while it isn't) and
+``runs``, the last `HISTORY` runs. A routine is due relative to its last
+run, or to when it was added if it never ran, so adding one never fires it
+at once. The schedule phrases are read in `schedule.py`.
 """
 
 import json

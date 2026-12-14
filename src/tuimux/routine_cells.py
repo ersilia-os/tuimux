@@ -239,7 +239,7 @@ def _routine_status(
     Parameters
     ----------
     sched_ok, enabled : bool
-        Whether the schedule parses, and whether the routine is off.
+        Whether the schedule parses, and whether the routine is on.
     sess : dict or None
         The run's open session (from the probe), or None.
     due : bool

@@ -237,7 +237,7 @@ class Fleet:
     @work(thread=True, group="probe")
     def _probe_one(self, h, key):
         started, wall = time.monotonic(), time.time()
-        _host, info = _probe_or_offline(h)
+        info = _probe_or_offline(h)
         self.call_from_thread(self._got, key, info, started, wall)
 
     def _got(self, key, info, started=None, wall=None):

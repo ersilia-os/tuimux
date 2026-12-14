@@ -68,7 +68,7 @@ RECONCILE_TTL = float(setting("TUIMUX_RECONCILE_TTL", "30"))
 # one slow/contended host can't stall (or back up) the whole refresh.
 PROBE_TIMEOUT = float(setting("TUIMUX_PROBE_TIMEOUT", "10"))
 
-# Mutating actions (detach/close/rename/awake) run off the UI thread; cap them
+# Mutating actions (detach, fit, close, rename, keep awake) run off the UI thread; cap them
 # too so a slow host can't leave a worker hanging forever.
 ACTION_TIMEOUT = float(setting("TUIMUX_ACTION_TIMEOUT", "15"))
 

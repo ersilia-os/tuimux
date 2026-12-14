@@ -5,7 +5,7 @@ from textual.theme import Theme
 
 # A graphite palette: greys everywhere, colour only where it means something.
 AGENT = "#8fa8d0"  # an AI agent (claude) in a session's tabs
-AMBER = "#e5c07b"  # awake / waiting / no-ssh
+AMBER = "#e5c07b"  # waiting on you / no ssh / a warning
 GREEN = "#98c379"  # active session / running / working
 MUTED = "#5c6370"  # gray (offline status dot)
 RED = "#e06c75"  # a routine that failed / can't run
