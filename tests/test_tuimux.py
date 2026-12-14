@@ -3078,11 +3078,14 @@ def test_routines_are_grouped_by_computer_in_tailnet_order():
         _routine(name="c", host="box"),
         _routine(name="d", host="me"),
     ]
-    groups = routine_cells._routine_groups(rs, [_BOX, _ME])
+    idle = ("idle", False, "online", "", "compute", "o", "", True, "", "u", True)
+    phone = ("phone", False, "online", "", "consumer", "o", "", False, "", "", False)
+    groups = routine_cells._routine_groups(rs, [_BOX, idle, _ME, phone])
     assert [(h, [r["name"] for r in g]) for h, g in groups] == [
         ("box", ["c"]),
+        ("idle", []),  # no routines yet: still listed, to add one with n
         ("me", ["a", "d"]),
-        ("gone", ["b"]),  # not in the tailnet: last
+        ("gone", ["b"]),  # not in the tailnet: last; phones never listed
     ]
 
 

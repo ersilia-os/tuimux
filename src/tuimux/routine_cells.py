@@ -97,15 +97,16 @@ def _routine_groups(rlist, hosts):
     Returns
     -------
     list of tuple
-        ``[(host, [routine, ...]), ...]``, only computers that have routines.
+        ``[(host, [routine, ...]), ...]``: every computer that can run
+        routines (phones and tablets can't), with or without any, plus
+        computers outside the tailnet that still have routines.
     """
-    order = list(dict.fromkeys(h[0] for h in hosts))
+    order = list(dict.fromkeys(h[0] for h in hosts if h[4] != "consumer"))
     groups = {}
     for r in rlist:
         groups.setdefault(r["host"], []).append(r)
-    known = [h for h in order if h in groups]
     unknown = [h for h in groups if h not in order]
-    return [(h, groups[h]) for h in known + unknown]
+    return [(h, groups.get(h, [])) for h in order + unknown]
 
 
 def _parse_outcome(out):
