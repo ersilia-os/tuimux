@@ -34,6 +34,10 @@ from .theme import (
     _marker,
 )
 
+# How often (seconds) a working unattended run's computer is asked whether the
+# run has ended (its session no longer closes to say so).
+ENDED_EVERY = 15
+
 
 class RoutinesPanel:
     """The routines panel's state, rendering and actions (mixed into Tuimux)."""
@@ -285,7 +289,9 @@ class RoutinesPanel:
             # and never a second session while the last one is still there.
             if not info or not info.get("reachable") or info.get("stale"):
                 continue
-            if sess is not None:
+            # (an unattended run that has finished left its session open to be
+            # read: the launch closes it and starts the next one)
+            if sess is not None and not (_unattended(r) and entry.get("done")):
                 continue
             self._launching.add(r["name"])
             self._launch(r, login, False)
@@ -376,6 +382,8 @@ class RoutinesPanel:
 
         Joined: its session has a client attached. Ended: its session is gone,
         and this probe started after the run did — then the run counts as done.
+        An unattended run keeps its session when it ends, so its computer is
+        asked instead whether the run has written its exit code yet.
         """
         names = {s["name"]: s for s in info["sessions"]}
         for r in self._routines:
@@ -387,8 +395,29 @@ class RoutinesPanel:
             if sess is not None:
                 if sess["attached"] or sess["nclients"]:
                     self._mark_routines(r["name"], opened=True)
+                if _unattended(r) and not entry.get("done") and wall > entry["last"]:
+                    self._check_ended(r, login, wall)
             elif not entry.get("done") and wall > entry["last"]:
                 self._finish_run(r, login, wall)
+
+    def _check_ended(self, r, login, wall):
+        # at most every ENDED_EVERY seconds per routine: probes come often
+        last = self._ended_asked.get(r["name"], 0.0)
+        if time.monotonic() - last >= ENDED_EVERY:
+            self._ended_asked[r["name"]] = time.monotonic()
+            self._ask_ended(r, login, wall)
+
+    @work(thread=True, group="outcome")
+    def _ask_ended(self, r, login, wall):
+        out = host_read("outcome", r["host"], login, r["name"]) or ""
+        if _parse_outcome(out)[1] is not None:  # it has an exit code: it ended
+            self.call_from_thread(self._ended, r, login, wall)
+
+    def _ended(self, r, login, wall):
+        entry = self._rstate.get(r["name"]) or {}
+        if not entry.get("done") and wall > entry.get("last", 0):
+            self._finish_run(r, login, time.time())
+            self._request_render()
 
     def _finish_run(self, r, login, when):
         """Record a run as done, then ask its computer what the run produced."""

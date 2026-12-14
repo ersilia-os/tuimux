@@ -35,6 +35,10 @@ class RoutineActions:
                 self._request_render()
             return
 
+        if entry.get("done"):  # an unattended run, finished and left open
+            self._act("kill", r["host"], login, sess["name"])
+            return
+
         def ok(yes):
             if yes:
                 self._finish_run(r, login, time.time())
@@ -54,8 +58,10 @@ class RoutineActions:
         if r is None:
             return
         open_run = self._routine_info(r)[2] is not None
+        finished = open_run and bool((self._rstate.get(r["name"]) or {}).get("done"))
         handlers = {
             "run": self.action_routine_run,
+            "again": self.action_routine_again,
             "done": self.action_routine_done,
             "edit": self.action_routine_edit,
             "copy": self.action_routine_copy,
@@ -67,7 +73,17 @@ class RoutineActions:
             if act in handlers:
                 handlers[act]()
 
-        self.push_screen(Menu(r["name"], _routine_options(r, open_run)), chosen)
+        options = _routine_options(r, open_run, finished)
+        self.push_screen(Menu(r["name"], options), chosen)
+
+    def action_routine_again(self):
+        """Run an unattended routine again now; its last session makes way."""
+        r = self._cur_routine()
+        if r is None or r["name"] in self._launching:
+            return
+        self._launching.add(r["name"])
+        self._request_render()
+        self._launch(r, self._routine_info(r)[0], False)
 
     def action_routine_run(self):
         """Run the highlighted routine now, or open its running session."""

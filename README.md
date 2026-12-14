@@ -88,7 +88,7 @@ prompt = """
 """
 ```
 
-**Unattended routines** run `claude -p` instead: Claude asks nothing, the session closes itself when it finishes, and THIS RUN shows `working`, then `done` or `failed`. Tools outside `allow` (and your `~/.claude/settings.json` allow rules) are denied, and Claude skips those steps. The output is kept in `~/.cache/tuimux/routines/<name>.log`. Use them for skills that need no answers from you.
+**Unattended routines** run `claude -p` instead: Claude asks nothing, and THIS RUN shows `working`, then `done` or `failed`. The session stays when the run ends (`done 09:12 ✓ · open`), so `enter` opens it at any time to see what it did; the next run replaces it, and `d` closes it sooner. Tools outside `allow` (and your `~/.claude/settings.json` allow rules) are denied, and Claude skips those steps. The output is kept in `~/.cache/tuimux/routines/<name>.log`. Use them for skills that need no answers from you.
 
 ## Setup conventions
 

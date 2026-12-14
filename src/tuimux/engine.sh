@@ -1567,12 +1567,14 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # <name> is a slug. With ask_done=1 claude also gets done_instruction (via
 # --append-system-prompt, so a skill prompt like "/literature-digest" stays
 # exactly as written). With unattended=1 claude runs in print mode instead (see
-# unattended_run): nobody is asked anything, tools outside <allow> are denied,
-# and the session closes itself when claude is done.
+# unattended_run): nobody is asked anything, and tools outside <allow> are
+# denied. Its session stays when claude is done, so the output can be read at
+# any time; the next run (or you) closes it. A finished run is told from a
+# working one by its <name>.exit file, which only a finished run has.
 launch_script() {
   local session="$1" folder="$2" name="$3" host="$4" login="$5" ask="${6:-0}"
   local unattended="${7:-0}" allow="${8:-}"
-  local prompt delim dir pfile dfile done_text="" write_done="" claude_cmd
+  local prompt delim dir pfile dfile done_text="" write_done="" claude_cmd replace=""
   prompt="$(cat)"
   delim="TUIMUX_PROMPT_$RANDOM$RANDOM"
   while printf '%s\n' "$prompt" | grep -qxF "$delim"; do delim="${delim}X"; done
@@ -1595,10 +1597,13 @@ TUIMUX_DONE_TEXT"
     write_done="cat > \"\$HOME/.cache/tuimux/routines/$name.run.sh\" <<'TUIMUX_RUN_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
 $(unattended_run "$name" "$allow")
 TUIMUX_RUN_SCRIPT"
-    # sh runs it whatever the login shell is; exit closes the session after it
-    claude_cmd="sh \"\$HOME/.cache/tuimux/routines/$name.run.sh\"; exit"
+    # sh runs it whatever the login shell is; the session stays after it
+    claude_cmd="sh \"\$HOME/.cache/tuimux/routines/$name.run.sh\""
+    # the last run's session, left open to be read, makes way for this one
+    replace="[ -f \"\$HOME/.cache/tuimux/routines/$name.exit\" ] && tmux kill-session -t $(sh_quote "=$session") 2>/dev/null"
   fi
   cat <<EOF
+${replace:-:}
 if tmux has-session -t $(sh_quote "=$session") 2>/dev/null; then echo __EXISTS__; exit 0; fi
 rm -f "\$HOME/.cache/tuimux/routines/$name.outcome" "\$HOME/.cache/tuimux/routines/$name.exit"  # a fresh run, a fresh outcome
 mkdir -p "\$HOME/.cache/tuimux/routines" && cat > "$pfile" <<'$delim' || { echo "__FAIL__ couldn't write the prompt file (disk full?)"; exit 0; }
@@ -1628,7 +1633,8 @@ echo __NONE__'
 # The script an unattended run executes (POSIX sh, written next to the prompt):
 # claude in print mode, denying every tool outside <allow>, its output shown in
 # the session and kept in <name>.log; then its exit code and last line go to
-# <name>.exit and <name>.outcome for tuimux to read. Args: <name> <allow>.
+# <name>.exit and <name>.outcome for tuimux to read, and a closing line says
+# the session stays open. Args: <name> <allow>.
 unattended_run() {
   local name="$1" allow="$2" tools=""
   [ -n "$allow" ] && tools=" --allowedTools $(sh_quote "$allow")"
@@ -1641,6 +1647,8 @@ echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.
   echo \$? > "\$d/$name.exit"
 } 2>&1 | tee "\$d/$name.log"
 grep -v '^[[:space:]]*\$' "\$d/$name.log" | tail -n 1 | cut -c1-200 > "\$d/$name.outcome"
+echo
+echo "tuimux routine $name: finished at \$(date +%H:%M) (exit \$(cat "\$d/$name.exit" 2>/dev/null || echo "?")). This session stays open until its next run; close it when you have read it."
 EOF
 }
 

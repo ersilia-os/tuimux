@@ -146,7 +146,7 @@ def _routine_summary(total, pending):
     return note
 
 
-def _routine_options(r, open_run):
+def _routine_options(r, open_run, finished=False):
     """The menu for a routine row: ``[(label, action_id)]``.
 
     Parameters
@@ -155,13 +155,19 @@ def _routine_options(r, open_run):
         The routine.
     open_run : bool
         Whether a run of it is open (its session exists).
+    finished : bool
+        Whether that run has ended, its session left open to be read (an
+        unattended routine).
 
     Returns
     -------
     list of tuple
     """
     opts = [("↵  open its session", "run")] if open_run else [("↵  run now", "run")]
-    if open_run:
+    if open_run and finished:
+        opts.append(("↻  run again now", "again"))
+        opts.append(("✕  close its session", "done"))
+    elif open_run:
         opts.append(("✓  mark done (close the run)", "done"))
     opts += [
         ("✎  edit", "edit"),
@@ -255,6 +261,11 @@ def _routine_status(
     tail = f"since {when}" if enabled else "off"
     if sess is not None:  # a run is open on its computer
         st = sess.get("state")
+        if unattended and done_at:
+            # finished, its session left open to be read: it asks nothing of you
+            if exit_code:
+                return (f"failed {_day(done_at, now)} · open", RED, None)
+            return (f"done {_day(done_at, now)} ✓ · open", "dim", None)
         if unattended or st in ("running", "working"):  # claude -p, or busy
             return (f"working{'.' * (tick % 4):<3} · {tail}", "", None)
         if due:  # the next run is owed but this one was never finished
