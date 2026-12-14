@@ -2741,7 +2741,9 @@ def test_launch_script_types_claude_and_keeps_the_prompt_exact():
             assert f.read() == prompt + "\n"  # $(cat …) drops the final newline
         calls = open(log).read()
         assert f"new -d -s routine-t -c {d}" in calls
-        assert "send-keys -t =routine-t: -l claude" in calls
+        # claude is typed after the wait for the network, in one line
+        assert "send-keys -t =routine-t: -l sh " in calls
+        assert 't.wait.sh"; claude "$(cat ' in calls
         assert "send-keys -t =routine-t: Enter" in calls
         # a prompt that can't be written (e.g. a full disk) starts nothing
         rdir = os.path.join(d, ".cache/tuimux/routines")
@@ -3539,6 +3541,60 @@ def test_unattended_run_waits_for_the_network_and_tries_again():
         out, code, calls = run(ONLINE_AT="99", TUIMUX_NET_TRIES="2")  # never online
         assert (code, calls) == ("1", 0) and "gave up" in out
         assert "gave up" in open(os.path.join(cache, "t.outcome")).read()
+
+
+def test_interactive_routine_waits_for_the_network_before_claude():
+    script = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"source {hostmod.ENGINE} __login >/dev/null 2>&1; interactive_wait",
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "TUIMUX_CONFIG": "/dev/null"},
+    ).stdout
+    with tempfile.TemporaryDirectory() as d:
+        # the network is there once this stand-in has been asked ONLINE_AT times
+        curl = (
+            'echo x >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -ge "$ONLINE_AT" ]'
+        )
+        open(os.path.join(d, "curl"), "w").write("#!/bin/sh\n" + curl + "\n")
+        os.chmod(os.path.join(d, "curl"), 0o755)
+
+        def run(**env):
+            asked = os.path.join(d, "asked")
+            if os.path.exists(asked):
+                os.remove(asked)
+            base = {"HOME": d, "PATH": f"{d}:/usr/bin:/bin", "TUIMUX_NET_EVERY": "0"}
+            r = subprocess.run(
+                ["sh", "-c", script],
+                capture_output=True,
+                text=True,
+                env={**base, **env},
+            )
+            return r.stdout, r.returncode, len(open(asked).readlines())
+
+        assert run(ONLINE_AT="1") == ("", 0, 1)  # online: nothing said, no delay
+        out, code, asked = run(ONLINE_AT="3")  # no network at first
+        assert "waiting for it" in out and "network is back" in out
+        assert (code, asked) == (0, 3)
+        out, code, _ = run(ONLINE_AT="99", TUIMUX_NET_TRIES="2")  # never online
+        assert code == 0 and "starting claude anyway" in out
+    # the launch writes that script and types it before claude; an unattended
+    # run has its own wait and types only its run script
+    launch = ["bash", hostmod.ENGINE, "__remote", "launch", "routine-t", "~", "t"]
+    launch += ["h", "u"]
+    out = subprocess.run(
+        launch + ["1"], input="/lit", capture_output=True, text=True
+    ).stdout
+    typed = next(ln for ln in out.splitlines() if " -l " in ln)
+    assert 't.wait.sh"; claude --append-system-prompt' in typed
+    assert out.index("TUIMUX_WAIT_SCRIPT") < out.index("new -d")
+    out = subprocess.run(
+        launch + ["1", "1", ""], input="/lit", capture_output=True, text=True
+    ).stdout
+    assert "wait.sh" not in out
 
 
 def test_unattended_run_that_ended_shows_done_and_stays_open():

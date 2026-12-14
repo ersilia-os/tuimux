@@ -1579,13 +1579,15 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # --append-system-prompt, so a skill prompt like "/literature-digest" stays
 # exactly as written). With unattended=1 claude runs in print mode instead (see
 # unattended_run): nobody is asked anything, and tools outside <allow> are
-# denied. Its session stays when claude is done, so the output can be read at
-# any time; the next run (or you) closes it. A finished run is told from a
-# working one by its <name>.exit file, which only a finished run has.
+# denied. An interactive routine first waits for the network (interactive_wait),
+# then starts claude. An unattended session stays when claude is done, so the
+# output can be read at any time; the next run (or you) closes it. A finished
+# run is told from a working one by its <name>.exit file, which only a finished
+# run has.
 launch_script() {
   local session="$1" folder="$2" name="$3" host="$4" login="$5" ask="${6:-0}"
   local unattended="${7:-0}" allow="${8:-}"
-  local prompt delim dir pfile dfile done_text="" write_done="" claude_cmd replace=""
+  local prompt delim dir pfile dfile wfile done_text="" write_done="" write_wait="" claude_cmd replace=""
   prompt="$(cat)"
   delim="TUIMUX_PROMPT_$RANDOM$RANDOM"
   while printf '%s\n' "$prompt" | grep -qxF "$delim"; do delim="${delim}X"; done
@@ -1604,6 +1606,15 @@ $done_text
 TUIMUX_DONE_TEXT"
     claude_cmd="claude --append-system-prompt \"\$(cat \"$dfile\")\" \"\$(cat \"$pfile\")\""
   fi
+  if [ "$unattended" != 1 ]; then
+    # claude starts only once the network is there (see interactive_wait); the
+    # ";" is typed into the login shell, whichever it is
+    wfile="\$HOME/.cache/tuimux/routines/$name.wait.sh"
+    write_wait="cat > \"$wfile\" <<'TUIMUX_WAIT_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
+$(interactive_wait)
+TUIMUX_WAIT_SCRIPT"
+    claude_cmd="sh \"$wfile\"; $claude_cmd"
+  fi
   if [ "$unattended" = 1 ]; then
     write_done="cat > \"\$HOME/.cache/tuimux/routines/$name.run.sh\" <<'TUIMUX_RUN_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
 $(unattended_run "$name" "$allow")
@@ -1621,6 +1632,7 @@ mkdir -p "\$HOME/.cache/tuimux/routines" && cat > "$pfile" <<'$delim' || { echo 
 $prompt
 $delim
 $write_done
+$write_wait
 dir=$dir; [ -d "\$dir" ] || dir="\$HOME"
 tmux $(tmux_opts)$(status_style "$host" "$login")new -d -s $(sh_quote "$session") -c "\$dir" || { echo "__FAIL__ tmux couldn't start the session"; exit 0; }
 tmux send-keys -t $(sh_quote "=$session:") -l '$claude_cmd'
@@ -1639,6 +1651,44 @@ claude_check_script() {
   [ -n "$c" ] && [ -x "$c" ] && { echo "$c"; exit 0; }
 done
 echo __NONE__'
+}
+
+# The two POSIX sh functions a routine uses to wait for the network: online
+# (does the API answer? any HTTP answer counts, a failed DNS lookup does not)
+# and wait_online (ask every 30 s, for up to 6 hours). Both kinds of routine
+# need them: one that starts while DNS is not up yet (a Mac that just woke, a
+# VPN still connecting) would otherwise run claude with no connectors.
+net_wait_functions() {
+  cat <<'EOF'
+online() {
+  command -v curl >/dev/null 2>&1 || return 0   # can't tell: just try
+  curl -s -o /dev/null --max-time 8 "${TUIMUX_API_URL:-https://api.anthropic.com}" 2>/dev/null
+}
+wait_online() {
+  n=0
+  until online; do
+    [ $n -eq 0 ] && echo "No network: waiting for it since $(date +%H:%M)."
+    n=$((n + 1))
+    [ $n -gt ${TUIMUX_NET_TRIES:-720} ] && return 1
+    sleep ${TUIMUX_NET_EVERY:-30}
+  done
+  [ $n -gt 0 ] && echo "The network is back at $(date +%H:%M)."
+  return 0
+}
+EOF
+}
+
+# The script an interactive routine runs before claude (POSIX sh, written next
+# to the prompt): it returns once the API answers. claude connects its MCP
+# servers and connectors only when it starts, so a session started with no
+# network keeps none of them, even after the network is back. Ctrl-C ends the
+# wait and claude starts at once; so it does when the wait gives up.
+interactive_wait() {
+  net_wait_functions
+  cat <<'EOF'
+wait_online || echo "No network for hours: starting claude anyway."
+exit 0
+EOF
 }
 
 # The script an unattended run executes (POSIX sh, written next to the prompt):
@@ -1660,21 +1710,7 @@ unattended_run() {
   cat <<EOF
 d="\$HOME/.cache/tuimux/routines"
 echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.log"
-online() {
-  command -v curl >/dev/null 2>&1 || return 0   # can't tell: just try
-  curl -s -o /dev/null --max-time 8 "\${TUIMUX_API_URL:-https://api.anthropic.com}" 2>/dev/null
-}
-wait_online() {
-  n=0
-  until online; do
-    [ \$n -eq 0 ] && echo "No network: waiting for it since \$(date +%H:%M)."
-    n=\$((n + 1))
-    [ \$n -gt \${TUIMUX_NET_TRIES:-720} ] && return 1
-    sleep \${TUIMUX_NET_EVERY:-30}
-  done
-  [ \$n -gt 0 ] && echo "The network is back at \$(date +%H:%M)."
-  return 0
-}
+$(net_wait_functions)
 awake=""; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
 try=1
 while :; do
