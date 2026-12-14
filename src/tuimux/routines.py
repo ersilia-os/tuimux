@@ -31,10 +31,36 @@ FIELDS = (
     "enabled",
     "ask_done",
     "mode",
+    "permissions",
     "allow",
     "prompt",
 )
 MODES = ("interactive", "unattended")
+# what an unattended run may do: Claude Code's auto mode (safe actions run,
+# risky ones are refused), or only the tools in its allow list
+PERMISSIONS = ("auto", "allow list")
+
+
+def permissions(r):
+    """What an unattended routine may do: one of `PERMISSIONS`.
+
+    Parameters
+    ----------
+    r : dict
+        A routine as written in the registry.
+
+    Returns
+    -------
+    str
+        Its ``permissions`` value. A routine written before the field
+        existed keeps "allow list" if it has a list, and gets "auto" if
+        the list is empty: with nothing allowed it could do nothing.
+    """
+    value = r.get("permissions")
+    if value in PERMISSIONS:
+        return value
+    return PERMISSIONS[1] if str(r.get("allow", "")).strip() else PERMISSIONS[0]
+
 
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -365,9 +391,10 @@ def load_registry(path=None):
                 "enabled": bool(r.get("enabled", True)),
                 # Claude asks "done?" when finished; yes closes the run
                 "ask_done": bool(r.get("ask_done", True)),
-                # unattended: claude runs in print mode, asks nothing, and the
-                # run closes itself; `allow` lists the tools it may use
+                # unattended: claude runs in print mode and asks nothing;
+                # `permissions` and `allow` say which tools it may use
                 "mode": "unattended" if r.get("mode") == "unattended" else MODES[0],
+                "permissions": permissions(r),
                 "allow": str(r.get("allow", "")).strip(),
                 "prompt": str(r.get("prompt", "")).strip("\n"),
             }
@@ -408,6 +435,7 @@ def dump_registry(routines):
             for k in ("enabled", "ask_done")
         ]
         lines.append(f"mode = {_toml_str(r.get('mode') or MODES[0])}")
+        lines.append(f"permissions = {_toml_str(permissions(r))}")
         lines.append(f"allow = {_toml_str(r.get('allow', ''))}")
         lines.append(f"prompt = {_toml_multiline(r.get('prompt', ''))}")
         blocks.append("\n".join(lines))

@@ -1574,19 +1574,20 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # newlines in it survive untouched. Prints __LAUNCHED__, __EXISTS__, or
 # "__FAIL__ <reason>" — then nothing was started (e.g. the prompt couldn't be
 # written because the disk is full: claude must never start without it).
-# Args: <session> <folder> <name> <host> <login> [ask_done] [unattended] [allow];
-# <name> is a slug. With ask_done=1 claude also gets done_instruction (via
+# Args: <session> <folder> <name> <host> <login> [ask_done] [unattended] [allow]
+# [permissions]; <name> is a slug. With ask_done=1 claude also gets done_instruction (via
 # --append-system-prompt, so a skill prompt like "/literature-digest" stays
 # exactly as written). With unattended=1 claude runs in print mode instead (see
-# unattended_run): nobody is asked anything, and tools outside <allow> are
-# denied. An interactive routine first waits for the network (interactive_wait),
+# unattended_run): nobody is asked anything, and <permissions> says what it
+# may do ("auto": Claude Code's auto mode; "list": only the tools in <allow>).
+# An interactive routine first waits for the network (interactive_wait),
 # then starts claude. An unattended session stays when claude is done, so the
 # output can be read at any time; the next run (or you) closes it. A finished
 # run is told from a working one by its <name>.exit file, which only a finished
 # run has.
 launch_script() {
   local session="$1" folder="$2" name="$3" host="$4" login="$5" ask="${6:-0}"
-  local unattended="${7:-0}" allow="${8:-}"
+  local unattended="${7:-0}" allow="${8:-}" perms="${9:-list}"
   local prompt delim dir pfile dfile wfile done_text="" write_done="" write_wait="" claude_cmd replace=""
   prompt="$(cat)"
   delim="TUIMUX_PROMPT_$RANDOM$RANDOM"
@@ -1617,8 +1618,11 @@ TUIMUX_WAIT_SCRIPT"
   fi
   if [ "$unattended" = 1 ]; then
     write_done="cat > \"\$HOME/.cache/tuimux/routines/$name.run.sh\" <<'TUIMUX_RUN_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
-$(unattended_run "$name" "$allow")
-TUIMUX_RUN_SCRIPT"
+$(unattended_run "$name" "$allow" "$perms")
+TUIMUX_RUN_SCRIPT
+cat > \"\$HOME/.cache/tuimux/routines/show.py\" <<'TUIMUX_SHOW_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
+$SHOW_ACTIVITY
+TUIMUX_SHOW_SCRIPT"
     # sh runs it whatever the login shell is; the session stays after it
     claude_cmd="sh \"\$HOME/.cache/tuimux/routines/$name.run.sh\""
     # the last run's session, left open to be read, makes way for this one
@@ -1691,11 +1695,68 @@ exit 0
 EOF
 }
 
+# What an unattended run's session shows while claude works (Python 3, standard
+# library; written next to the run scripts as show.py). claude in print mode
+# says nothing until it ends, which looks stuck, so the run asks for its
+# streaming output (one JSON object per line) and this prints one line per
+# tool call and claude's text as they come. Lines that are not JSON (claude's
+# errors) pass through. Argument: the file to write the refused tools to, one
+# name per line, from the final result's permission_denials.
+SHOW_ACTIVITY=$(cat <<'EOF'
+import json
+import sys
+
+
+def brief(tool):
+    """One line for a tool call: its name and the telling argument."""
+    args = tool.get("input") or {}
+    for key in ("description", "command", "file_path", "path", "pattern", "query", "url", "skill", "prompt"):
+        if isinstance(args.get(key), str) and args[key].strip():
+            return "%s: %s" % (tool.get("name", "tool"), " ".join(args[key].split())[:110])
+    return str(tool.get("name", "tool"))
+
+
+def main(denied_file):
+    said = ""
+    for line in sys.stdin:
+        try:
+            event = json.loads(line)
+            kind = event.get("type")
+        except (ValueError, AttributeError):
+            print(line.rstrip("\n"), flush=True)  # not JSON: an error from claude
+            continue
+        if kind == "assistant":
+            for part in (event.get("message") or {}).get("content") or []:
+                if part.get("type") == "text" and part.get("text", "").strip():
+                    said = part["text"].strip()
+                    print(said, flush=True)
+                elif part.get("type") == "tool_use":
+                    print("  · " + brief(part), flush=True)
+        elif kind == "result":
+            last = str(event.get("result") or "").strip()
+            if last and last != said:  # an error, or an answer not shown yet
+                print(last, flush=True)
+            names = [str(d.get("tool_name", "?")) for d in event.get("permission_denials") or []]
+            with open(denied_file, "w") as f:
+                f.write("".join(n + "\n" for n in names))
+
+
+main(sys.argv[1])
+EOF
+)
+
 # The script an unattended run executes (POSIX sh, written next to the prompt):
-# claude in print mode, denying every tool outside <allow>, its output shown in
-# the session and kept in <name>.log; then its exit code and last line go to
-# <name>.exit and <name>.outcome for tuimux to read, and a closing line says
-# the session stays open. Args: <name> <allow>.
+# claude in print mode, its activity shown in the session (SHOW_ACTIVITY; a
+# computer with no python3 shows only the final answer) and kept in
+# <name>.log; then its exit code and last line go to <name>.exit and
+# <name>.outcome for tuimux to read, and a closing line says the session stays
+# open. Args: <name> <allow> <permissions>.
+#
+# <permissions> "auto" runs claude in auto mode: safe actions go ahead, risky
+# ones are refused. Anything else is "don't ask" mode: every tool outside
+# <allow> (and the allow rules of ~/.claude/settings.json) is refused. A run
+# that ends well but had tools refused did not do its job, so it exits with
+# REFUSED_EXIT and its outcome names the tools.
 #
 # A run can start on a computer with no network: a sleeping Mac wakes for a
 # few seconds now and then, long enough for tuimux to start what is due. So
@@ -1704,25 +1765,36 @@ EOF
 # fails for want of network, and on macOS holds off sleep while claude works.
 # <name>.exit is written only at the very end: it is how tuimux tells a
 # finished run from one that is waiting or working.
+REFUSED_EXIT=77   # routine_cells.REFUSED_EXIT is the same number
 unattended_run() {
-  local name="$1" allow="$2" tools=""
+  local name="$1" allow="$2" mode=dontAsk tools=""
+  [ "${3:-}" = auto ] && mode=auto
   [ -n "$allow" ] && tools=" --allowedTools $(sh_quote "$allow")"
   cat <<EOF
 d="\$HOME/.cache/tuimux/routines"
 echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.log"
 $(net_wait_functions)
 awake=""; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
+if command -v python3 >/dev/null 2>&1 && [ -f "\$d/show.py" ]; then
+  stream="--output-format stream-json --verbose"
+  show() { python3 "\$d/show.py" "\$d/$name.denied"; }
+else
+  stream=""
+  show() { cat; }
+  echo "Claude is working; its answer shows when it ends."
+fi
 try=1
 while :; do
   if ! wait_online; then
     echo "No network for hours: gave up at \$(date +%H:%M)." | tee "\$d/$name.log"
     code=1; break
   fi
+  rm -f "\$d/$name.denied"
   {
-    \$awake claude -p "\$(cat "\$d/$name.prompt")" --permission-mode dontAsk$tools \\
+    \$awake claude -p "\$(cat "\$d/$name.prompt")" --permission-mode $mode$tools \$stream \\
       --append-system-prompt "$(unattended_instruction "$name")"
     echo \$? > "\$d/$name.code"
-  } 2>&1 | tee "\$d/$name.log"
+  } 2>&1 | show | tee "\$d/$name.log"
   code=\$(cat "\$d/$name.code" 2>/dev/null || echo 1); rm -f "\$d/$name.code"
   [ "\$code" = 0 ] && break
   grep -qiE "reach the API|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|network error" "\$d/$name.log" || break
@@ -1732,6 +1804,14 @@ while :; do
   sleep \${TUIMUX_NET_EVERY:-30}
 done
 grep -v '^[[:space:]]*\$' "\$d/$name.log" | tail -n 1 | cut -c1-200 > "\$d/$name.outcome"
+if [ "\$code" = 0 ] && [ -s "\$d/$name.denied" ]; then
+  code=$REFUSED_EXIT
+  refused="\$(sort "\$d/$name.denied" | uniq -c | awk '{printf "%s%s", (NR > 1 ? ", " : ""), (\$1 > 1 ? \$2 " x" \$1 : \$2)}')"
+  echo "Tools refused: \$refused" | cut -c1-200 > "\$d/$name.outcome"
+  echo
+  echo "Claude was refused these tools, so the run counts as failed: \$refused"
+fi
+rm -f "\$d/$name.denied"
 echo "\$code" > "\$d/$name.exit"
 echo
 echo "tuimux routine $name: finished at \$(date +%H:%M) (exit \$code). This session stays open until its next run; close it when you have read it."
