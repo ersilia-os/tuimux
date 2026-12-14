@@ -128,7 +128,7 @@ class Fleet:
 
     @work(exclusive=True, thread=True, group="hosts")
     def _load_hosts(self):
-        hosts = fetch_hosts(self._scope)
+        hosts = fetch_hosts()
         # No computer but this one: ask Tailscale why, so the frame can say it
         # (logged out, as when its key expires, looks like an empty tailnet).
         state = "ok"

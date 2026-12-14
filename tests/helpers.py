@@ -95,14 +95,12 @@ EOF
   ;; esac; }; """
 
 
-def _engine_eval(call, env=None, scope=None):
+def _engine_eval(call, env=None):
     """Source the engine (with a stubbed tailscale) and run a shell `call`,
     returning its stdout. CONFIG points at /dev/null so a real user config can't
     leak into the test."""
     e = {**os.environ, "TUIMUX_CONFIG": "/dev/null"}
     e.pop("TUIMUX_LOGINS", None)
-    if scope:
-        e["TUIMUX_SCOPE"] = scope
     if env:
         e.update(env)
     script = f"source {hostmod.ENGINE} __login >/dev/null 2>&1; {_TS_STUB} {call}"

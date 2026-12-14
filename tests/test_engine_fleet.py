@@ -93,28 +93,22 @@ def test_login_cli_set_list_rm_and_validation():
         assert Path(cfg).read_text() == before
 
 
-def test_discover_returns_all_online_regardless_of_scope():
-    # Discovery is now owner-agnostic: self + every ONLINE peer, any owner (the app
-    # decides what to SHOW per scope). curie is offline → never discovered.
-    mine = _engine_eval("discover_hosts", scope="mine").split()
-    org = _engine_eval("discover_hosts", scope="org").split()
-    assert set(mine) == {"mybox", "herbert", "phone"}
-    assert set(org) == {"mybox", "herbert", "phone"}
-    assert "curie" not in mine and "mybox" == mine[0]  # self leads
+def test_discover_returns_every_online_computer():
+    # Discovery is owner-agnostic: this computer and every ONLINE peer, whoever
+    # owns it (the dashboard decides what to show). curie is offline.
+    found = _engine_eval("discover_hosts").split()
+    assert set(found) == {"mybox", "herbert", "phone"}
+    assert found[0] == "mybox"  # this computer leads
 
 
 def test_discover_includes_mapped_foreign_host():
-    # A teammate-owned host you've mapped a login for shows up even in mine scope.
-    mine = _engine_eval(
-        "discover_hosts", env={"TUIMUX_LOGINS": "herbert=alma"}, scope="mine"
-    ).split()
-    assert "herbert" in mine
+    # A teammate's computer you've mapped a login for is listed like any other.
+    found = _engine_eval("discover_hosts", env={"TUIMUX_LOGINS": "herbert=alma"})
+    assert "herbert" in found.split()
 
 
 def test_hosts_data_columns_owner_mapping_probe():
-    rows = [
-        ln.split("\t") for ln in _engine_eval("hosts_data", scope="org").splitlines()
-    ]
+    rows = [ln.split("\t") for ln in _engine_eval("hosts_data").splitlines()]
     by = {r[0]: r for r in rows}
     # name islocal status lastseen kind owner mapping probe
     assert by["mybox"][1] == "1" and by["mybox"][5] == "me" and by["mybox"][7] == "1"
@@ -133,7 +127,7 @@ def test_hosts_data_columns_owner_mapping_probe():
     rows2 = [
         ln.split("\t")
         for ln in _engine_eval(
-            "hosts_data", env={"TUIMUX_LOGINS": "herbert=alma"}, scope="org"
+            "hosts_data", env={"TUIMUX_LOGINS": "herbert=alma"}
         ).splitlines()
     ]
     h = {r[0]: r for r in rows2}["herbert"]
@@ -172,18 +166,14 @@ def test_fleet_palette_excludes_local_teal_band():
         d = abs(hue(c) - teal)
         assert min(d, 360 - d) > 20, f"index {i} → {c} is too close to teal"
     # the two code paths (color_for_index and hosts_data's inline hsl) must agree
-    rows = [
-        ln.split("\t") for ln in _engine_eval("hosts_data", scope="org").splitlines()
-    ]
+    rows = [ln.split("\t") for ln in _engine_eval("hosts_data").splitlines()]
     by = {r[0]: r for r in rows}
     idx = int(_engine_eval("fleet_index herbert").strip())
     assert by["herbert"][8] == _engine_eval(f"color_for_index {idx}").strip()
 
 
 def test_hosts_data_emits_color_column():
-    rows = [
-        ln.split("\t") for ln in _engine_eval("hosts_data", scope="org").splitlines()
-    ]
+    rows = [ln.split("\t") for ln in _engine_eval("hosts_data").splitlines()]
     by = {r[0]: r for r in rows}
     assert by["mybox"][8] == "#34d8b1"  # local → teal
     assert re.match(r"^#[0-9a-f]{6}$", by["herbert"][8])
@@ -229,9 +219,7 @@ def test_hosts_data_fans_out_multiple_logins():
     rows = [
         ln.split("\t")
         for ln in _engine_eval(
-            "hosts_data",
-            env={"TUIMUX_LOGINS": "herbert=alma,bob", "USER": "me"},
-            scope="org",
+            "hosts_data", env={"TUIMUX_LOGINS": "herbert=alma,bob", "USER": "me"}
         ).splitlines()
     ]
     herbert = [r for r in rows if r[0] == "herbert"]
@@ -249,9 +237,7 @@ def test_hosts_data_offline_and_consumer_do_not_fan_out():
     rows = [
         ln.split("\t")
         for ln in _engine_eval(
-            "hosts_data",
-            env={"TUIMUX_LOGINS": "curie=a,b phone=a,b", "USER": "me"},
-            scope="org",
+            "hosts_data", env={"TUIMUX_LOGINS": "curie=a,b phone=a,b", "USER": "me"}
         ).splitlines()
     ]
     assert len([r for r in rows if r[0] == "curie"]) == 1
@@ -259,8 +245,6 @@ def test_hosts_data_offline_and_consumer_do_not_fan_out():
 
 
 def test_engine_reports_the_relay_of_a_host():
-    rows = [
-        ln.split("\t") for ln in _engine_eval("hosts_data", scope="org").splitlines()
-    ]
+    rows = [ln.split("\t") for ln in _engine_eval("hosts_data").splitlines()]
     assert all(len(r) == 12 for r in rows)
     assert {r[0]: r[11] for r in rows}["mybox"] == ""
