@@ -10,6 +10,7 @@ from .fmt import (
 )
 from .hosts import (
     _ENV,
+    HOSTS_TIMEOUT,
     QUIET,
     RECHECK,
     REFRESH,
@@ -69,9 +70,17 @@ class Fleet:
     @work(exclusive=True, thread=True, group="hosts")
     def _load_hosts(self):
         hosts = fetch_hosts(self._scope)
-        self.call_from_thread(self._kick, hosts)
+        # No computer but this one: ask Tailscale why, so the frame can say it
+        # (logged out, as when its key expires, looks like an empty tailnet).
+        state = "ok"
+        if not any(not h[1] for h in hosts):
+            state = _run(["__tailscale"], timeout=HOSTS_TIMEOUT).stdout.strip() or "ok"
+        self.call_from_thread(self._kick, hosts, state)
 
-    def _kick(self, hosts):
+    def _kick(self, hosts, tailscale="ok"):
+        if tailscale != self._tailscale:
+            self._tailscale = tailscale
+            self._refresh_badge()
         self._hosts = hosts
         # Tell the engine which host is us, so per-host probes skip the tailscale
         # lookups self_host would otherwise run on every call.

@@ -37,7 +37,7 @@ pip install git+https://github.com/ersilia-os/tuimux
 
 Everything else happens inside the dashboard. `enter` opens a session; `space` opens the menu of a session (new window, rename, detach, fit to your terminal, close) or of a computer (files, new session, keep awake, SSH user). `/` filters the table as you type and `j` jumps to the next session waiting on you. `b` browses the files of a session's folder, or of a computer from its header row; see [Files](#files). `?` lists every key.
 
-The table fits the window: narrow windows drop the less important columns first. `online · relay` marks a computer reached through a Tailscale relay, which makes it slow. A live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it; `tab` moves between the sessions and the routines). The `CPU · RAM · GPU` column says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free` for several cards), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
+The table fits the window: narrow windows drop the less important columns first. `online · relay` marks a computer reached through a Tailscale relay, which makes it slow. If Tailscale is logged out (its key expires now and then) or stopped, the frame says so instead of showing this computer alone. A live preview of the highlighted session shows under the table (`v` switches it to routines, or hides it; `tab` moves between the sessions and the routines). The `CPU · RAM · GPU` column says how big and how busy each computer is (`16c 35% · 64G 64% · A100 80%`, or `4×A6000 2 free` for several cards), amber from 90%. GPU figures need `nvidia-smi`; a Mac shows only its chip.
 
 ## Files
 
