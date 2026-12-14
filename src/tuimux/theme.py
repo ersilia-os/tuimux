@@ -304,6 +304,7 @@ APP_CSS = """
     #form .col:first-of-type { margin-right: 2; }
     #form .field { color: $text-muted; margin-top: 1; height: 1; }
     #form .hint { height: 1; padding: 0 1; }
+    #f-claude { display: none; }
     #form Input, #form TextArea, #form Select > SelectCurrent {
         border: none; background: $surface; padding: 0 1;
     }
@@ -313,11 +314,6 @@ APP_CSS = """
         background: $primary 22%;
     }
     #form TextArea { height: 4; }
-    #form Checkbox {
-        border: none; background: transparent; padding: 0; margin-top: 1;
-        height: 1;
-    }
-    #form Checkbox:focus > .toggle--label { background: $primary 22%; }
     #f-error { margin-top: 1; height: auto; display: none; }
     #form-keys {
         margin-top: 1; padding: 1 0 0 0; border-top: solid $foreground 10%;
@@ -331,7 +327,12 @@ APP_CSS = """
     }
     #dialog { width: 60; }
     #dialog-msg { width: 1fr; padding: 0 0 1 0; text-style: bold; }
-    #dialog-input { margin: 0 0 1 0; }
+    /* the same flat one-row box as the routine form's fields */
+    #dialog-input {
+        height: 1; border: none; padding: 0 1; background: $surface;
+    }
+    #dialog-input.-above-list { margin-bottom: 1; }
+    #dialog-input:focus { background: $primary 22%; }
     #menu-list {
         height: auto; max-height: 14; border: none;
         background: $panel; padding: 0;

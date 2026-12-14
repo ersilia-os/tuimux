@@ -1,42 +1,39 @@
-"""Every key, by group: what the help screens list."""
+"""Every key, by group: what the help screens list.
+
+A few words per key. The words are the ones the menus use.
+"""
 
 BROWSER = (
     (
-        "Moving around",
+        "Moving",
         (
-            ("↑ ↓", "move through the list"),
-            ("enter  →", "open the folder, or show the file on its own"),
-            ("⌫  ←", "go up a folder"),
-            ("[  ]", "back and forward through the folders you visited"),
-            ("g", "go to: home, a session's folder, a recent folder, a path"),
-            ("~", "go to the home folder"),
+            ("↑ ↓", "next and previous"),
+            ("enter  →", "open the folder; show the file on its own"),
+            ("⌫  ←", "up a folder"),
+            ("[  ]", "back and forward"),
+            ("g  ~", "go to a place or a path; home"),
             ("r", "read the folder again"),
         ),
     ),
     (
         "The list",
         (
-            ("/", "show only names containing what you type"),
-            ("s", "sort by name, or newest first"),
-            (".", "show or hide hidden files"),
+            ("/", "filter by name"),
+            ("s", "sort by name or newest"),
+            (".", "hidden files"),
         ),
     ),
     (
-        "Looking at a file",
+        "A file",
         (
-            ("space", "show it on its own, and back (quick look)"),
-            ("+  -  0", "on a picture: zoom in, zoom out, the whole picture"),
-            ("← → ↑ ↓", "zoomed: move around the picture; otherwise the next file"),
-            ("shift+↑ ↓", "scroll a text preview (page up and page down: a page)"),
-        ),
-    ),
-    (
-        "Doing something with it",
-        (
-            ("d", "download the file or folder to your downloads folder"),
-            ("o", "fetch the file and open it in its default app"),
+            ("space", "show it on its own, and back"),
+            ("+  -  0", "picture: zoom in, zoom out, whole"),
+            ("← → ↑ ↓", "zoomed: move around the picture"),
+            ("shift+↑ ↓", "scroll a text (page keys: a page)"),
+            ("d", "download (a folder too)"),
+            ("o", "open in its app"),
             ("c", "copy its path"),
-            ("t", "start a tmux session in this folder"),
+            ("t", "new session in this folder"),
         ),
     ),
     (
@@ -47,59 +44,48 @@ BROWSER = (
 
 DASHBOARD = (
     (
-        "Sessions",
+        "Sessions and computers",
         (
-            ("enter", "open the session in a tab, or go to its tab"),
-            (
-                "space  →",
-                "menu: new window, rename, detach, fit to the terminal, close",
-            ),
-            ("n", "rename it (on “＋ new session”: name it and create it)"),
-            ("d", "detach: close its tab, and it keeps running"),
-            ("x", "close it for good"),
-            ("b", "browse the files of its folder"),
-        ),
-    ),
-    (
-        "Computers",
-        (
-            ("space  →", "menu: files, new session, keep awake, SSH user, Tailscale"),
-            ("b", "browse its files, from the home folder"),
-            ("o", "show or hide the computers of everyone in the organisation"),
+            ("enter", "open, or go to its tab"),
+            ("space  →", "menu"),
+            ("n", "rename (on ＋ new session: name it)"),
+            ("d", "detach: it keeps running"),
+            ("x", "close"),
+            ("b", "files"),
+            ("o", "everyone's computers, or yours"),
         ),
     ),
     (
         "The table",
         (
-            ("/", "show only the rows that match what you type; esc clears it"),
-            ("j", "jump to the next session waiting on you"),
-            ("v", "the panel below: preview, routines, or nothing"),
-            ("tab", "move between the sessions and the routines (so do ↑ and ↓,"),
-            ("", "from the first routine and the last session; esc goes back)"),
-            ("r", "refresh now"),
+            ("/", "filter; esc clears"),
+            ("j", "next session waiting on you"),
+            ("v", "panel below: preview, routines, none"),
+            ("tab", "between sessions and routines"),
+            ("r", "refresh"),
         ),
     ),
     (
-        "Routines (with the panel in focus)",
+        "Routines",
         (
-            ("enter", "run it now, or open its session"),
-            ("space", "menu: run, mark done, edit, duplicate, turn off, delete"),
+            ("enter", "run now, or open its session; add one"),
+            ("space", "menu"),
             ("n  e  c  x", "new, edit, duplicate, delete"),
-            ("E", "edit its prompt in $EDITOR"),
-            ("d", "mark the current run done"),
+            ("E", "prompt in $EDITOR"),
+            ("d", "mark done"),
         ),
     ),
     (
-        "What the table says",
+        "Words",
         (
-            ("online · relay", "reached through a Tailscale relay: a slow link"),
-            ("☕", "kept awake (it will not sleep while you are away)"),
-            ("in background", "running, with no terminal on it"),
-            ("elsewhere", "held by a terminal tuimux can't jump to, here or far"),
+            ("relay", "a slow link, through a Tailscale relay"),
+            ("☕", "kept awake"),
+            ("in background", "running, no terminal on it"),
+            ("elsewhere", "in a terminal tuimux can't jump to"),
         ),
     ),
     (
         "",
-        (("?", "this help"), ("p", "command palette"), ("q", "quit")),
+        (("?  p  q", "this help, command palette, quit"),),
     ),
 )

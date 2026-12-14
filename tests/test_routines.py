@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from helpers import _BOX, _ME, _cell_styles, _cell_text, _live
 
-from tuimux import app, fmt, routine_cells, routines, theme
+from tuimux import app, fmt, routine_cells, routine_form, routines, theme
 
 
 def _routine(**kw):
@@ -450,3 +450,22 @@ def test_routines_list_the_same_computers_as_the_sessions():
         [{**_routine(), "host": "theirs"}], a._visible_hosts()
     )
     assert [h for h, _ in groups] == ["me", "mine", "shared", "theirs"]
+
+
+def test_form_keeps_what_it_does_not_show():
+    # login and ask_done are set in routines.toml only: an edit must not lose them
+    old = {**_routine(), "login": "dana", "ask_done": False, "enabled": False}
+    typed = {"name": "lit", "host": "box", "prompt": "/other"}
+    r = routine_form.saved(old, typed)
+    assert (r["login"], r["ask_done"], r["enabled"]) == ("dana", False, False)
+    assert r["prompt"] == "/other"
+
+
+def test_each_computer_ends_with_a_new_routine_row():
+    a = _routine_app()
+    a._hosts = [_BOX]
+    rows, meta = a._routine_rows(0)
+    assert meta == [("host", "box"), ("routine", "lit"), ("new", "box")]
+    assert _cell_text(rows[-1][0]).strip() == "＋ new routine"
+    a._rmeta, a._rtable = meta, SimpleNamespace(cursor_row=2)
+    assert a._cur_routine() is None  # nothing to run, edit or delete on it

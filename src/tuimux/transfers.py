@@ -40,9 +40,10 @@ class Transfers:
         if not entry["dir"]:
             self._transfer(entry, local)
             return
-        ask = f"Download the folder {entry['name']} and everything in it to {folder}?"
+        shown = folder.replace(os.path.expanduser("~"), "~", 1)
+        ask = f"Download folder “{entry['name']}” to {shown}?"
         self.app.push_screen(
-            Confirm(ask, ok_label="↓   yes, download it"),
+            Confirm(ask, "↓  download"),
             lambda yes: self._transfer(entry, local) if yes else None,
         )
 

@@ -20,11 +20,19 @@ from .theme import (
 
 
 class Confirm(ModalScreen[bool]):
-    """A yes/no dialog; dismisses with True on yes."""
+    """A yes/no dialog; dismisses with True on yes.
+
+    Parameters
+    ----------
+    message : str
+        The question, in a line; a second line only to warn of a loss.
+    ok_label : str
+        The option that goes ahead, with its icon: ``"✕  close it"``.
+    """
 
     BINDINGS = [("escape", "no"), ("n", "no"), ("y", "yes")]
 
-    def __init__(self, message, ok_label="✕   yes, shut it down"):
+    def __init__(self, message, ok_label):
         super().__init__()
         self.message = message
         self.ok_label = ok_label
@@ -34,7 +42,7 @@ class Confirm(ModalScreen[bool]):
         with Vertical(id="dialog"):
             yield Label(self.message, id="dialog-msg")
             yield OptionList(
-                Option("↩   cancel", id="cancel"),
+                Option("↩  cancel", id="cancel"),
                 Option(self.ok_label, id="ok"),
                 id="menu-list",
             )
@@ -57,20 +65,33 @@ class Confirm(ModalScreen[bool]):
 
 
 class Ask(ModalScreen[str]):
-    """A one-line text prompt; dismisses with the text, or "" on escape."""
+    """A one-line text prompt; dismisses with the text, or "" on escape.
+
+    Parameters
+    ----------
+    prompt : str
+        What is asked, in a few words.
+    default : str
+        The text the box starts with.
+    placeholder : str
+        What the empty box says, for what would otherwise be a sentence.
+    """
 
     BINDINGS = [("escape", "cancel")]
 
-    def __init__(self, prompt, default=""):
+    def __init__(self, prompt, default="", placeholder=""):
         super().__init__()
         self.prompt = prompt
         self.default = default
+        self.placeholder = placeholder
 
     def compose(self) -> ComposeResult:
         """Lay out the prompt and its input."""
         with Vertical(id="dialog"):
             yield Label(self.prompt, id="dialog-msg")
-            yield Input(value=self.default, id="dialog-input")
+            yield Input(
+                value=self.default, placeholder=self.placeholder, id="dialog-input"
+            )
 
     def on_mount(self):
         """Focus the input."""
@@ -187,7 +208,7 @@ class GoTo(ModalScreen[str]):
         """Lay out the path line and the places under it."""
         with Vertical(id="dialog"):
             yield Label("Go to", id="dialog-msg")
-            yield Input(placeholder="type a path, or pick below", id="dialog-input")
+            yield Input(placeholder="a path", id="dialog-input", classes="-above-list")
             yield OptionList(
                 *[Option(label) for label, _ in self.places], id="menu-list"
             )

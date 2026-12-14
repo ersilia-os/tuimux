@@ -39,8 +39,8 @@ class RoutineActions:
 
         self.push_screen(
             Confirm(
-                f"Mark “{r['name']}” done?\nIts session on {r['host']} is closed.",
-                ok_label="✓   yes, it's done",
+                f"Mark “{r['name']}” done?\nIts session closes.",
+                "✓  done",
             ),
             ok,
         )
@@ -108,7 +108,7 @@ class RoutineActions:
         # otherwise this one
         here = self._cur_rmeta()
         host = _ENV.get("TUIMUX_SELF_HOST", "")
-        if here and here[0] == "host":
+        if here and here[0] in ("host", "new"):
             host = here[1]
         elif self._cur_routine():
             host = self._cur_routine()["host"]
@@ -247,9 +247,8 @@ class RoutineActions:
 
         self.push_screen(
             Confirm(
-                f"Delete routine “{r['name']}”?\n"
-                "Its session, if one is open, keeps running.",
-                ok_label="✕   yes, delete it",
+                f"Delete routine “{r['name']}”?",
+                "✕  delete it",
             ),
             done,
         )

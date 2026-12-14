@@ -43,7 +43,9 @@ class RoutinesPanel:
         # routines: the registry, run state, names being launched right now, the
         # registry's mtime (to pick up hand edits), and the panel's last paint
         self._routines = []
-        self._rmeta = []  # per routines-table row: ("host", name) or ("routine", name)
+        # per routines-table row: ("host", name), ("routine", name) or, for a
+        # computer's "＋ new routine" row, ("new", host)
+        self._rmeta = []
         self._rstate = {}
         self._launching = set()
         # name -> (monotonic time, reason) of a failed start, for the retry backoff
@@ -215,6 +217,22 @@ class RoutinesPanel:
                 out[todo] = out.get(todo, 0) + 1
         return out
 
+    def _routine_rows(self, now):
+        """The routines table's rows and, beside them, what each row is."""
+        rows, meta = [], []
+        # the same computers as the sessions table: yours, or everyone's under o
+        # (a routine on a computer that isn't shown still is, after them)
+        for host, group in _routine_groups(self._routines, self._visible_hosts()):
+            rows.append(self._host_header_row(host))
+            meta.append(("host", host))
+            for r in group:
+                rows.append(self._routine_row(r, now))
+                meta.append(("routine", r["name"]))
+            # as the sessions table ends each computer with "＋ new session"
+            rows.append(((("  ＋ new routine", "dim italic"),), (), (), (), ()))
+            meta.append(("new", host))
+        return rows, meta
+
     def _render_routines(self):
         t = self._rtable
         # not mounted yet, already torn down (a timer firing on exit), or hidden
@@ -228,15 +246,7 @@ class RoutinesPanel:
         self._refresh_badge(pending)
         # t.parent is the panel: a direct handle that works whichever screen is up
         t.parent.border_subtitle = _routine_summary(len(self._routines), pending)
-        rows, meta = [], []
-        # the same computers as the sessions table: yours, or everyone's under o
-        # (a routine on a computer that isn't shown still is, after them)
-        for host, group in _routine_groups(self._routines, self._visible_hosts()):
-            rows.append(self._host_header_row(host))
-            meta.append(("host", host))
-            for r in group:
-                rows.append(self._routine_row(r, now))
-                meta.append(("routine", r["name"]))
+        rows, meta = self._routine_rows(now)
         shown = self._rcol_idx  # the columns the window has room for
         rows = [tuple(cells[i] for i in shown) for cells in rows]
         sig = tuple(rows)
@@ -359,18 +369,19 @@ class RoutinesPanel:
         r = self._cur_routine()
         detail = self.query_one("#routine-detail", Static)
         here = self._cur_rmeta()
-        if r is None and here and here[0] == "host" and not self._routines:
+        on_host = r is None and here and here[0] in ("host", "new")
+        if on_host and not self._routines:
             detail.update(  # none anywhere yet: say what routines are
                 Text.assemble(
                     ("No routines yet.", "bold"),
                     "  Claude prompts that run on a schedule, each on one computer.\n",
                     ("Press ", "dim"),
-                    ("n", f"bold {STEEL}"),
+                    ("enter" if here[0] == "new" else "n", f"bold {STEEL}"),
                     (f" to add one on {here[1]}.", "dim"),
                 )
             )
             return
-        if r is None and here and here[0] == "host":  # a computer's header row
+        if on_host:  # a computer's header row, or its "＋ new routine"
             n = sum(1 for x in self._routines if x["host"] == here[1])
             detail.update(
                 Text.assemble(
@@ -378,7 +389,7 @@ class RoutinesPanel:
                     (f"  ·  {n} routine{'' if n == 1 else 's'}", "dim"),
                     (f"  ·  {self._host_state(here[1])}\n", "dim"),
                     ("Press ", "dim"),
-                    ("n", f"bold {STEEL}"),
+                    ("enter" if here[0] == "new" else "n", f"bold {STEEL}"),
                     (" to add one here.", "dim"),
                 )
             )
