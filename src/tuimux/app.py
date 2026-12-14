@@ -334,6 +334,7 @@ class Tuimux(
         self.set_interval(0.5, self._tick_anim)
         # Start due routines (also run as each host's probe lands, see _got).
         self.set_interval(30, self._tick_routines)
+        self.set_interval(1, self._set_title)  # the clock on the frame
 
     def _tick_anim(self):
         self._tick += 1
@@ -346,10 +347,15 @@ class Tuimux(
         term = os.environ.get("TERM_PROGRAM", "terminal").lower()
         self.call_from_thread(self._set_title, f"{login} · {term}" if login else term)
 
-    def _set_title(self, who):
-        # who you are and the terminal in use, beside the name on the frame
-        self.sub_title = who
-        self.query_one("#table-wrap").border_title = f"{TITLE}  ·  {who}"
+    def _set_title(self, who=None):
+        # who you are, the terminal in use and the time, beside the name on the
+        # frame (the clock ticks: called every second with nothing new to say)
+        if who is not None:
+            self.sub_title = who
+        parts = [TITLE, self.sub_title, time.strftime("%H:%M:%S")]
+        title = "  ·  ".join(p for p in parts if p)
+        # the frame is on the dashboard's own screen, whatever dialog is up
+        self.screen_stack[0].query_one("#table-wrap").border_title = title
 
     @work(thread=True)
     def _load_status_note(self):
