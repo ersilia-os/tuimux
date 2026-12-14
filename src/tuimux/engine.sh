@@ -23,6 +23,7 @@
 #   tuimux devices            List every device in the tailnet (the team fleet)
 #   tuimux doctor             Check local deps + per-host reachability and remote tmux
 #   tuimux -h|--help          This help
+# (end of usage)
 #
 # Everything else (open / rename / detach / fit size / browse files / close / keep-awake) lives in the
 # dashboard. This script is the engine it calls for discovery, probing, actions.
@@ -96,7 +97,8 @@ SSH_OPTS=(-o ConnectTimeout="$TUIMUX_SSH_TIMEOUT" -o BatchMode=yes -o StrictHost
 err()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 note() { printf '\033[2m%s\033[0m\n'  "$*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
-usage() { sed -n '3,28p' "$ENGINE_FILE" | sed 's/^# \{0,1\}//'; }
+# the header of this file, from its third line to the "(end of usage)" mark
+usage() { sed -n '3,/^# (end of usage)/p' "$ENGINE_FILE" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # Which terminal we're running inside, normalized to a spawn driver:
 #   ghostty   → drive Ghostty (AppleScript keybind + keystroke)
@@ -1264,7 +1266,7 @@ ghostty_spawn() {
     -e "delay $TUIMUX_SPAWN_DELAY" \
     -e "tell application \"System Events\" to keystroke \"exec ${env[*]:+${env[*]} }$*\"" \
     -e 'tell application "System Events" to key code 36' \
-    || open -a Ghostty.app --args -e "${env[@]}" "$@"
+    || open -a Ghostty.app --args -e ${env[@]+"${env[@]}"} "$@"  # bash 3.2: an empty array is "unbound"
 }
 
 # Apple Terminal.app: its AppleScript dictionary runs a command directly with
