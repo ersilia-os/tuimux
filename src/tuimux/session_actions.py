@@ -188,7 +188,9 @@ class SessionActions:
         sessions = (self._results.get(key) or {}).get("sessions", [])
         folder = next((s["dir"] for s in sessions if s["name"] == m["session"]), "~")
         local = any(h[0] == m["host"] and h[1] for h in self._hosts)
-        self.push_screen(FileBrowser(*key, folder, local))
+        # its sessions' folders, as places to jump to
+        places = list(dict.fromkeys((s["name"], s["dir"]) for s in sessions))
+        self.push_screen(FileBrowser(*key, folder, local, places))
 
     def action_detach(self):
         """Detach every client from the highlighted session."""

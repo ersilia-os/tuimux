@@ -25,6 +25,11 @@ class Source:
         Whether it can have transparent pixels.
     decoded : tuple or None
         Its pixels (`png.decode_png`), which only the ``blocks`` mode needs.
+    stage : int
+        How much of the file this is: `SMALL` (a quick, blurred copy), `PANE`
+        (a copy as large as the dialog can show) or `FULL` (the file itself).
+    true_size : tuple of int
+        The file's own ``(width, height)``, whatever the stage.
     """
 
     png: bytes
@@ -32,9 +37,14 @@ class Source:
     height: int
     alpha: bool
     decoded: tuple | None = None
+    stage: int = 2
+    true_size: tuple = (0, 0)
 
 
-def make_source(data, mode):
+SMALL, PANE, FULL = 0, 1, 2
+
+
+def make_source(data, mode, stage=FULL, true_size=None):
     """Build a `Source` from PNG bytes.
 
     Parameters
@@ -43,6 +53,10 @@ def make_source(data, mode):
         A PNG file.
     mode : str
         ``"kitty"`` or ``"blocks"``; ``blocks`` decodes the pixels now.
+    stage : int
+        `SMALL`, `PANE` or `FULL`.
+    true_size : tuple of int, optional
+        The original file's size, when `data` is a smaller copy of it.
 
     Returns
     -------
@@ -55,7 +69,10 @@ def make_source(data, mode):
     """
     width, height = png.png_size(data)
     decoded = png.decode_png(data) if mode == "blocks" else None
-    return Source(data, width, height, png.has_alpha(data), decoded)
+    alpha = png.has_alpha(data)
+    return Source(
+        data, width, height, alpha, decoded, stage, true_size or (width, height)
+    )
 
 
 class Picture(Widget):

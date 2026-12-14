@@ -3728,3 +3728,170 @@ def test_downloads_never_overwrite_and_leave_nothing_half_done():
         assert engine("file", os.path.join(src, "missing"), gone) != 0
         assert not os.path.exists(gone) and not os.path.exists(gone + ".part")
         assert files.opened_path("box", "/home/u/a.png").endswith("/box/home/u/a.png")
+
+
+def test_thumb_script_makes_a_small_copy_or_says_it_cannot():
+    import base64
+
+    from tuimux import png
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "big plot.png")
+        row = bytes(range(256)) * 3  # 256 pixels of three bytes
+        with open(path, "wb") as f:
+            f.write(_test_png(256, 200, [row] * 200))
+
+        def script(target, *more):
+            return subprocess.run(
+                ["bash", hostmod.ENGINE, "__remote", "thumb", target, *more],
+                capture_output=True,
+                text=True,
+            ).stdout
+
+        def run(text, env=None):
+            return subprocess.run(
+                ["/bin/sh", "-c", text], capture_output=True, text=True, env=env
+            ).stdout
+
+        out = run(script(path, "64"))
+        if out.startswith("__DIM__"):  # this computer has a tool that resizes
+            head, _, body = out.partition("\n")
+            assert head.split()[1:] == ["256", "200"]  # the original's size
+            assert max(png.png_size(base64.b64decode(body))) == 64
+        else:
+            assert out.startswith("__NOTHUMB__ tool")
+        # a computer with no tool at all says so, and is not asked again
+        bare = run(script(path, "64"), env={"PATH": "/nonexistent", "HOME": tmp})
+        assert bare.startswith("__NOTHUMB__ tool")
+        assert run(script(os.path.join(tmp, "missing.png"))).startswith("__ERR__")
+        # nothing is left behind in the temporary folder
+        left = run(script(path, "64"), env={**os.environ, "TMPDIR": tmp})
+        assert left and sorted(os.listdir(tmp)) == ["big plot.png"]
+
+    class Shell:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, script, timeout, progress=None):
+            return 0, self.out
+
+    from tuimux import files
+
+    reader = files.Reader("box", "u", False)
+    reader._shell = Shell("__DIM__ 3000 2000\naGVsbG8=\n")
+    assert reader.thumb("/a.png", 480) == (b"hello", (3000, 2000))
+    reader._shell = Shell("__NOTHUMB__ file\n")
+    assert reader.thumb("/a.txt", 480) is None and reader.can_thumb
+    reader._shell = Shell("__NOTHUMB__ tool\n")
+    assert reader.thumb("/a.png", 480) is None and not reader.can_thumb
+    assert not files.Reader("me", "u", True).can_thumb  # nothing to save locally
+
+
+def test_new_session_can_start_in_a_folder():
+    out = _engine_dry(
+        ["__open", "tab", "macmini", "mduran", "__NEW__", "new", "/data/my runs"],
+        {"TUIMUX_TERM": "gnome"},
+    )
+    assert "__attach macmini mduran __NEW__ new" in out and "/data/my" in out
+    with tempfile.TemporaryDirectory() as d:
+        log, stub = os.path.join(d, "log"), os.path.join(d, "tmux")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$TMUX_LOG"\n')
+        os.chmod(stub, 0o755)
+
+        def opened(*folder):
+            open(log, "w").close()
+            subprocess.run(
+                [
+                    "bash",
+                    hostmod.ENGINE,
+                    "__attach",
+                    "me",
+                    "someone",
+                    "s",
+                    "new",
+                    *folder,
+                ],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": d + os.pathsep + os.environ["PATH"],
+                    "TMUX_LOG": log,
+                    "TUIMUX_SELF_HOST": "me",
+                    "HOME": d,
+                },
+            )
+            return open(log).read()
+
+        assert f"-c {d}\n" in opened() + "\n"  # home, as before
+        assert "-c /data/my runs" in opened("/data/my runs")
+        assert f"-c {d}/work" in opened("~/work")
+
+
+def test_file_list_dates_kinds_header_and_count():
+    from tuimux import file_list, files
+
+    now = datetime(2026, 12, 14, 15, 0).timestamp()
+
+    def at(*when):
+        return files._mtime(datetime(*when).timestamp(), now)
+
+    assert at(2026, 12, 14, 9, 5) == "09:05"
+    assert at(2026, 12, 13, 23, 59) == "Yesterday"
+    assert at(2026, 3, 2, 8, 0) == "2 Mar"
+    assert at(2025, 12, 20, 8, 0) == "Dec 2025"
+    kinds = [file_list.kind(n) for n in ("a.PNG", "run.py", "x.csv", "LICENSE")]
+    assert kinds == ["picture", "code", "data", "other"]
+    assert "Name ▾" in file_list.header(False).plain
+    assert "Modified ▾" in file_list.header(True).plain
+    # the header's columns line up with a row's
+    row = file_list._row({"name": "a.py", "dir": False, "size": 5, "mtime": now}, now)
+    assert len(row.plain) == len(file_list.header(False).plain)
+    assert file_list.count([1, 2, 3], [1]) == "1 item  ·  2 not shown"
+    assert file_list.count([1, 2], [1, 2]) == "2 items"
+    # formats only another computer can convert count as pictures there
+    assert file_list._is_picture("scan.tiff", remote=True)
+
+
+def test_previews_format_markdown_tables_and_json():
+    from rich.markdown import Markdown
+    from rich.syntax import Syntax
+    from rich.table import Table
+
+    from tuimux import previews
+
+    shown, wraps = previews.build("README.md", "# Title\n\ntext")
+    assert isinstance(shown, Markdown) and wraps
+    shown, wraps = previews.build("d.csv", "name,value\na,1\nb,2\nc,")
+    assert isinstance(shown, Table) and not wraps
+    assert [c.header for c in shown.columns] == ["name", "value"]
+    assert shown.row_count == 3
+    # a file cut mid-row loses that row, not its shape
+    cut, _ = previews.build("d.tsv", "a\tb\n1\t2\n3", complete=False)
+    assert cut.row_count == 1
+    # one column is no table: shown as it is
+    assert isinstance(previews.build("d.csv", "just\nlines\n")[0], Syntax)
+    shown, _ = previews.build("c.json", '{"a":[1,2]}')
+    assert '"a": [\n' in shown.code
+    # the start of a longer JSON file can't be parsed: left alone
+    assert previews.build("c.json", '{"a":[1,', complete=False)[0].code == '{"a":[1,'
+    assert previews.build("empty.txt", " \n")[0].plain == "An empty file."
+
+
+def test_clipboard_command_and_key_help(monkeypatch):
+    from tuimux import browser, keys, transfers
+
+    monkeypatch.setattr(transfers.sys, "platform", "darwin")
+    assert transfers.clipboard_command() == ["pbcopy"]
+    monkeypatch.setattr(transfers.sys, "platform", "linux")
+    monkeypatch.setattr(transfers.shutil, "which", lambda name: None)
+    assert transfers.clipboard_command() is None  # the terminal is asked instead
+    monkeypatch.setattr(transfers.shutil, "which", lambda name: name == "xclip")
+    assert transfers.clipboard_command()[0] == "xclip"
+    # the footer stays short, and the help lists what it leaves out
+    shown = [b for b in browser.FileBrowser.BINDINGS if b.show]
+    assert len(shown) <= 9
+    listed = " ".join(key for _, rows in keys.BROWSER for key, _ in rows)
+    for key in ("[", "]", "g", "~", "s", ".", "space", "d", "o", "c", "t", "?"):
+        assert key in listed.split()

@@ -1,5 +1,7 @@
 """The file browser's list and filter box, and the small rules beside them."""
 
+import os
+
 from rich.cells import set_cell_size
 from rich.text import Text
 from textual.binding import Binding
@@ -7,26 +9,73 @@ from textual.widgets import Input, OptionList
 
 from . import images
 from .files import _mtime, _size
+from .theme import AGENT, AMBER, GREEN
 
 NAME_CELLS = 26
 UP = {"name": "..", "dir": True, "size": 0, "mtime": 0, "up": True}
+# What can be drawn as a picture: here (PNG, and what sips converts), or by a
+# remote computer that makes its own small copies (`files.Reader.thumb`).
+PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp")
+_CODE = (".py", ".sh", ".js", ".ts", ".r", ".ipynb", ".c", ".cpp", ".rs", ".go")
+_CODE += (".java", ".html", ".css", ".sql", ".toml", ".yml", ".yaml", ".cfg")
+_DATA = (".csv", ".tsv", ".json", ".parquet", ".xlsx", ".h5", ".npy", ".pkl")
+_DATA += (".sdf", ".smi", ".pdb", ".joblib", ".db", ".gz", ".zip", ".tar")
+# a name's colour says what kind of file it is; the rest keep the plain one
+_KIND_STYLE = {"picture": AGENT, "code": GREEN, "data": AMBER, "other": ""}
 
 
-def _is_picture(name):
-    return name.lower().endswith(".png") or images.can_convert(name)
+def _is_picture(name, remote=False):
+    """Whether a file can be shown as a picture.
+
+    Parameters
+    ----------
+    name : str
+    remote : bool
+        Whether its computer can make small copies itself, which covers the
+        formats this one can't convert.
+    """
+    low = name.lower()
+    return (
+        low.endswith(".png")
+        or images.can_convert(name)
+        or (remote and low.endswith((*PICTURES, ".heic", ".pdf")))
+    )
 
 
-def _row(entry):
+def kind(name):
+    """``"picture"``, ``"code"``, ``"data"`` or ``"other"``, from the extension."""
+    ext = os.path.splitext(name.lower())[1]
+    if ext in PICTURES or ext in (".heic", ".pdf", ".svg"):
+        return "picture"
+    return "code" if ext in _CODE else "data" if ext in _DATA else "other"
+
+
+def header(newest):
+    """The line above the list: column names, an arrow on the sorted one."""
+    name, when = ("Name", "Modified ▾") if newest else ("Name ▾", "Modified")
+    return Text(f"{set_cell_size(name, NAME_CELLS)} {'Size':>5} {when:>10}", "dim")
+
+
+def _row(entry, now=None):
     """A file's line in the list: name, size, when it changed."""
     if entry.get("up"):
         return Text("../", style="bold")
     if entry["dir"]:
         return Text(set_cell_size(entry["name"] + "/", NAME_CELLS), style="bold")
+    style = "dim" if entry["name"].startswith(".") else _KIND_STYLE[kind(entry["name"])]
     return Text.assemble(
-        set_cell_size(entry["name"], NAME_CELLS),
-        (f" {_size(entry['size']):>5} {_mtime(entry['mtime']):>8}", "dim"),
+        (set_cell_size(entry["name"], NAME_CELLS), style),
+        (f" {_size(entry['size']):>5} {_mtime(entry['mtime'], now):>10}", "dim"),
         no_wrap=True,
     )
+
+
+def count(entries, shown):
+    """ "24 items · 3 hidden" for a folder's entries and how many are listed."""
+    n = len(shown)
+    text = f"{n} item{'' if n == 1 else 's'}"
+    rest = len(entries) - n
+    return f"{text}  ·  {rest} not shown" if rest else text
 
 
 def pan(view, dx, dy):

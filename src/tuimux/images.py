@@ -338,6 +338,8 @@ def to_png(data, name):
     """
     if data[:8] == PNG_SIG:
         return data
+    if data[:2] == b"\xff\xd8" and has_sips():  # a JPEG, whatever its name
+        name = "copy.jpg"
     if can_convert(name):
         png = _sips(data, os.path.splitext(name)[1].lower(), [])
         return png if png and png[:8] == PNG_SIG else None

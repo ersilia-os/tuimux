@@ -194,10 +194,14 @@ def _size(n):
 
 
 def _mtime(ts, now=None):
-    """When a file changed: ``14:32`` today, ``12 Dec`` this year, else ``Dec 2025``."""
+    """When a file changed: ``14:32`` today, ``Yesterday``, ``12 Dec`` this year,
+    else ``Dec 2025``."""
     t, now = datetime.fromtimestamp(ts), datetime.fromtimestamp(now or time.time())
-    if t.date() == now.date():
+    days = (now.date() - t.date()).days
+    if days == 0:
         return t.strftime("%H:%M")
+    if days == 1:
+        return "Yesterday"
     if t.year == now.year:
         return f"{t.day} {t.strftime('%b')}"
     return t.strftime("%b %Y")
@@ -224,9 +228,12 @@ class Reader:
         self._shell = None
         self._fetching = None  # (path, size) of the whole-file read in flight
         self.abandoned = set()  # paths whose fetch `abandon` cut short
+        # whether this computer can make small pictures itself (`thumb`); this
+        # one doesn't need to: nothing crosses a network
+        self.can_thumb = not local
 
-    def _run(self, kind, path, timeout):
-        script = hosts._script(kind, path)
+    def _run(self, kind, path, timeout, *args, progress=None):
+        script = hosts._script(kind, path, *args)
         if not script:
             return None
         shell = self._shell  # `abandon` may swap it out under us
@@ -236,7 +243,7 @@ class Reader:
                 opts = hosts._script("sshopts", self.host).split()
                 argv = remote.ssh_argv(self.host, self.login, opts)
             shell = self._shell = remote.HostShell(argv)
-        rc, out = shell.run(script, timeout)
+        rc, out = shell.run(script, timeout, progress)
         return out if rc is not None else None
 
     def abandon(self, path):
@@ -274,7 +281,44 @@ class Reader:
             return "binary", ""
         return "text", out
 
-    def fetch(self, path, size=0):
+    def thumb(self, path, max_px, jpeg=False):
+        """A small PNG of a picture, made on the computer itself.
+
+        Only the small file crosses the link, which is what makes a picture
+        quick to show from a slow computer.
+
+        Parameters
+        ----------
+        path : str
+        max_px : int
+            The longest side wanted; a smaller picture isn't enlarged.
+        jpeg : bool
+            Accept a JPEG when it is the smaller file (a photo): say so only
+            if this computer can turn one into a PNG.
+
+        Returns
+        -------
+        tuple or None
+            ``(data, (width, height))``, the size being the original's. None
+            when it couldn't be made; `can_thumb` then says whether asking
+            this computer again is any use.
+        """
+        if not self.can_thumb:
+            return None
+        how = "best" if jpeg else "png"
+        out = self._run("thumb", path, FETCH_TIMEOUT, str(int(max_px)), how)
+        if out is None or not out.startswith("__DIM__ "):
+            if out is not None and out.startswith("__NOTHUMB__ tool"):
+                self.can_thumb = False  # nothing there can resize a picture
+            return None
+        head, _, body = out.partition("\n")
+        try:
+            width, height = (int(n) for n in head.split()[1:3])
+            return base64.b64decode("".join(body.split())), (width, height)
+        except (binascii.Error, ValueError):
+            return None
+
+    def fetch(self, path, size=0, progress=None):
         """A whole file's bytes, or None if it couldn't be read.
 
         Parameters
@@ -282,10 +326,18 @@ class Reader:
         path : str
         size : int
             Its size, so `abandon` knows whether it is worth dropping.
+        progress : callable, optional
+            Called with the fraction received so far (0 to 1) as it arrives.
         """
+        heard = None
+        if progress is not None and size:
+            # the file travels as base64: four characters for three bytes
+            def heard(got):
+                progress(min(1.0, got * 0.74 / size))
+
         self._fetching = (path, size)
         try:
-            out = self._run("b64", path, FETCH_TIMEOUT)
+            out = self._run("b64", path, FETCH_TIMEOUT, progress=heard)
         finally:
             if self._fetching == (path, size):
                 self._fetching = None

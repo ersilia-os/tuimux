@@ -1,6 +1,9 @@
-"""Downloading and opening files from the file browser (mixed into it)."""
+"""What the file browser does with a file: download, open, copy its path, or
+start a session beside it (mixed into the browser)."""
 
+import base64
 import os
+import shutil
 import subprocess
 import sys
 
@@ -9,11 +12,23 @@ from .files import _size
 from .screens import Confirm
 
 
-class Transfers:
-    """``d`` copies a file or folder to your downloads; ``o`` opens a file."""
+def clipboard_command():
+    """The command that takes text on stdin to the clipboard, or None."""
+    if sys.platform == "darwin":
+        return ["pbcopy"]
+    if shutil.which("wl-copy"):
+        return ["wl-copy"]
+    if shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard"]
+    return None
 
-    def _note(self, text):
-        self.query_one("#files").border_subtitle = text
+
+class Transfers:
+    """``d`` downloads, ``o`` opens, ``c`` copies the path, ``t`` starts a session."""
+
+    def _note(self, text=""):
+        """A line in the dialog's frame: a transfer's progress, else the count."""
+        self.query_one("#files").border_subtitle = text or self._counted
 
     def action_download(self):
         """Copy the highlighted file or folder to your downloads folder."""
@@ -49,9 +64,7 @@ class Transfers:
         self._note(f"↓ {name} …")
 
         def progress(got):
-            done = (
-                f"{_size(got)}" if entry["dir"] or not size else f"{got * 100 // size}%"
-            )
+            done = _size(got) if entry["dir"] or not size else f"{got * 100 // size}%"
             app.call_from_thread(self._progress, f"↓ {name}  {done}")
 
         def copy():
@@ -69,7 +82,7 @@ class Transfers:
 
     def _copied(self, app, name, local, error, then_open):
         if self.is_attached:
-            self._note("")
+            self._note()
         if error:
             app.notify(f"{name}: {error}", severity="error", timeout=8)
         elif then_open:
@@ -85,3 +98,30 @@ class Transfers:
         else:
             shown = local.replace(os.path.expanduser("~"), "~", 1)
             app.notify(f"saved {shown}", timeout=6)
+
+    def action_copy_path(self):
+        """Copy the highlighted file's path (the folder's, on ``..``)."""
+        entry = self._cur()
+        path = self.path if entry is None or entry.get("up") else self._join(entry)
+        command = clipboard_command()
+        try:
+            if command is None:
+                raise OSError
+            subprocess.run(command, input=path.encode(), timeout=5, check=True)
+        except (OSError, subprocess.SubprocessError):
+            # no clipboard tool: ask the terminal itself (OSC 52)
+            code = base64.b64encode(path.encode()).decode()
+            driver = self.app._driver
+            if driver is not None:
+                driver.write(f"\x1b]52;c;{code}\x07")
+                driver.flush()
+        self.notify(f"copied {path}", timeout=3)
+
+    def action_session_here(self):
+        """Start a tmux session in this folder, in a new tab."""
+        spawn = getattr(self.app, "_spawn", None)
+        if spawn is None or not self.path:
+            return
+        spawn(["__open", "tab", self.host, self.login, "__NEW__", "new", self.path])
+        self.app._after_open()
+        self.notify(f"starting a session in {self.path}", timeout=4)

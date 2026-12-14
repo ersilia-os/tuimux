@@ -1,10 +1,11 @@
-"""The file browser: walk a computer's folders, look at its files, download them."""
+"""The file browser: walk a computer's folders, look at its files, download them.
+
+This is the dialog and its folders; what shows beside the list is in `viewing`,
+what you can do with a file in `transfers`.
+"""
 
 import posixpath
-import re
 
-from rich.syntax import Syntax
-from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -13,25 +14,18 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import images
-from .file_list import UP, FileList, FilterBox, _is_picture, _row, pan
-from .files import LIST_LIMIT, Reader, _mtime, _size, arrange, parent
-from .hosts import PEEK_DEBOUNCE
-from .picture import Picture, make_source
-from .theme import AMBER
+from . import file_list, images, keys
+from .file_list import UP, FileList, FilterBox, _row, pan
+from .files import LIST_LIMIT, Reader, arrange, parent
+from .picture import Picture
+from .screens import GoTo, Help
 from .transfers import Transfers
+from .viewing import HOME_VIEW, Viewing
 
-# A picture larger than this isn't fetched until you ask for it with enter.
-ASK_OVER_BYTES = 20_000_000
-CACHE_BYTES = 96_000_000  # pictures kept while the browser is open
-# How long what was showing stays up while the next file loads: a quick one
-# swaps in with no blank flash in between.
-HOLD = 0.25
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_HOME_VIEW = (1, 0.5, 0.5)
+RECENT = 8  # folders the "go to" list remembers
 
 
-class FileBrowser(Transfers, ModalScreen[None]):
+class FileBrowser(Viewing, Transfers, ModalScreen[None]):
     """Walk one computer's folders; text and pictures preview beside the list.
 
     Parameters
@@ -42,51 +36,70 @@ class FileBrowser(Transfers, ModalScreen[None]):
         Where to start (``~`` and ``~/x`` are that user's home).
     local : bool
         Whether it's this computer.
+    places : list of tuple, optional
+        ``(label, folder)`` pairs offered by "go to": its sessions' folders.
     """
 
+    # The footer shows the few keys you need every time; ? lists them all.
     BINDINGS = [
-        Binding("enter", "open", "back to the list"),
+        Binding("space", "look", "quick look"),
         Binding("backspace", "up", "up a folder", key_display="⌫"),
         Binding("slash", "filter", "filter", key_display="/"),
-        Binding("s", "sort", "sort"),
-        Binding("full_stop", "hidden", "hidden files", key_display="."),
-        Binding("down", "arrow(0, 1)", "move", key_display="↑↓←→"),
         Binding("plus", "zoom(1)", "zoom in", key_display="+"),
-        Binding("equals_sign", "zoom(1)", show=False),  # + without shift
         Binding("minus", "zoom(-1)", "zoom out", key_display="-"),
-        Binding("0", "whole", "whole picture"),
         Binding("d", "download", "download"),
         Binding("o", "open_app", "open in its app"),
+        Binding("question_mark", "help", "all keys", key_display="?"),
         Binding("escape", "back", "back"),
+        Binding("enter", "open", show=False),
+        Binding("equals_sign", "zoom(1)", show=False),  # + without shift
+        Binding("0", "whole", show=False),
         Binding("up", "arrow(0, -1)", show=False),
+        Binding("down", "arrow(0, 1)", show=False),
         Binding("left", "arrow(-1, 0)", show=False),
         Binding("right", "arrow(1, 0)", show=False),
+        Binding("s", "sort", show=False),
+        Binding("full_stop", "hidden", show=False),
         Binding("r", "reload", show=False),
         Binding("tilde", "home", show=False),
+        Binding("g", "go_to", show=False),
+        Binding("left_square_bracket", "history(-1)", show=False),
+        Binding("right_square_bracket", "history(1)", show=False),
+        Binding("c", "copy_path", show=False),
+        Binding("t", "session_here", show=False),
         Binding("shift+up", "page(-1)", show=False),
         Binding("shift+down", "page(1)", show=False),
         Binding("pageup", "page(-1)", show=False),
         Binding("pagedown", "page(1)", show=False),
     ]
 
-    def __init__(self, host, login, folder, local):
+    def __init__(self, host, login, folder, local, places=()):
         super().__init__()
         self.host, self.login = host, login
         self.reader = Reader(host, login, local)
+        self.places = list(places)
         self._start = folder or "~"
         self.path = ""  # the folder shown, once the first listing lands
+        self._home = ""  # what "~" turned out to be
         self._all = []  # everything in it
         self._rows = []  # what the list shows, in order
         self._hidden = self._newest = self._full = False
         self._needle = ""  # the / filter
+        self._counted = ""  # "24 items · 3 not shown"
         self._ls_token = 0  # bumped per listing / preview: late answers are dropped
         self._pv_token = 0
-        self._pending = []  # the pending preview and blank-out timers
-        self._sources = {}  # path -> the picture fetched from it
-        self._fetching = set()  # paths being fetched right now
+        self._listings = {}  # folder -> its entries, for an instant return
+        self._cursor = {}  # folder -> the name your cursor was on
+        self._trail, self._at = [], -1  # folders visited, and where you are in them
+        self._stepping = False  # moving along the trail, not adding to it
+        self._pending = []  # the preview and blank-out timers
+        self._sources = {}  # path -> the best copy of its picture so far
+        self._loading = set()  # paths being fetched right now
+        self._no_whole = set()  # pictures whose file itself can't be shown here
         self._allowed = set()  # big pictures you asked to load
+        self._want = self._ahead = ""  # the path under the cursor; the one ahead
         self._source = None  # the picture on show
-        self._view = _HOME_VIEW
+        self._view = HOME_VIEW
         self._state = ""  # what the header says is going on
         self._step = 1  # the direction you last moved in, for fetching ahead
         self._last_row = 0
@@ -103,6 +116,7 @@ class FileBrowser(Transfers, ModalScreen[None]):
         with Vertical(id="files"):
             with Horizontal(id="files-body"):
                 with Vertical(id="files-left"):
+                    yield Static(file_list.header(False), id="file-columns")
                     yield FileList(id="file-list")
                     with Horizontal(id="file-filter-bar"):
                         yield Static("/ ", id="file-filter-slash")
@@ -130,8 +144,6 @@ class FileBrowser(Transfers, ModalScreen[None]):
     # ---- folders ----
     def _title(self, loading=False):
         parts = [self.host, self.path or self._start]
-        if self._newest:
-            parts.append("newest first")
         if len(self._all) >= LIST_LIMIT:
             parts.append(f"the first {LIST_LIMIT:,} shown")
         if loading:
@@ -139,7 +151,11 @@ class FileBrowser(Transfers, ModalScreen[None]):
         self.query_one("#files").border_title = "  ·  ".join(parts)
 
     def _open(self, path, select=""):
+        """Show a folder: at once if it was seen before, then as it is now."""
         self._ls_token += 1
+        known = self._home if path == "~" else path
+        if known in self._listings:
+            self._show_folder(known, self._listings[known], select)
         self._title(loading=True)
         self._list(path, select, self._ls_token)
 
@@ -154,6 +170,7 @@ class FileBrowser(Transfers, ModalScreen[None]):
         path, entries, error = result
         if error:
             self._title()
+            self._stepping = False
             if not self.path and asked != "~":
                 # the session's folder is gone, or isn't yours: start from home
                 self.notify(f"{asked}: {error}; showing your home folder")
@@ -163,10 +180,23 @@ class FileBrowser(Transfers, ModalScreen[None]):
             else:
                 self.notify(f"{asked}: {error}", severity="warning")
             return
-        if path != self.path:  # another folder: its own filter
+        if asked == "~":
+            self._home = path
+        if path == self.path and entries == self._all:
+            self._title()  # what was shown from memory is still right
+            return
+        self._show_folder(path, entries, select)
+
+    def _show_folder(self, path, entries, select=""):
+        if path != self.path:  # another folder: its own filter, a step on the trail
             self._needle = ""
             self.query_one(FilterBox).value = ""
             self._filter_bar(False)
+            if not self._stepping:
+                self._trail = [*self._trail[: self._at + 1], path]
+                self._at = len(self._trail) - 1
+        self._stepping = False
+        self._listings[path] = entries
         self.path, self._all = path, entries
         self._title()
         self._fill(select)
@@ -174,9 +204,12 @@ class FileBrowser(Transfers, ModalScreen[None]):
     def _fill(self, select=""):
         shown = arrange(self._all, self._hidden, self._newest, self._needle)
         self._rows = ([UP] if self.path != "/" else []) + shown
+        self._counted = file_list.count(self._all, shown)
+        self._note()
         lst = self.query_one(FileList)
         lst.set_options([Option(_row(e)) for e in self._rows])
         names = [e["name"] for e in self._rows]
+        select = select or self._cursor.get(self.path, "")
         if select in names:
             lst.highlighted = names.index(select)
         elif self._rows:
@@ -187,15 +220,16 @@ class FileBrowser(Transfers, ModalScreen[None]):
                 why = "Only hidden files here. Press . to show them."
             self._say(why)
 
+    def _refill(self):
+        cur = self._cur()
+        self._fill(cur["name"] if cur else "")
+
     def _cur(self):
         i = self.query_one(FileList).highlighted
         return self._rows[i] if i is not None and i < len(self._rows) else None
 
     def _join(self, entry):
         return posixpath.join(self.path, entry["name"])
-
-    def _on_picture(self):
-        return self._source is not None and self.query_one(Picture).display
 
     # ---- keys ----
     def check_action(self, action, parameters):
@@ -205,6 +239,8 @@ class FileBrowser(Transfers, ModalScreen[None]):
             return action in ("filter_clear", "filter_done")
         if action in ("up", "filter", "sort", "hidden", "reload", "home"):
             return not self._full
+        if action in ("go_to", "history", "session_here"):
+            return not self._full
         if action == "arrow" and parameters[0] == 0:
             return self._full  # in the list, up and down are the list's own
         if action == "zoom":
@@ -213,11 +249,17 @@ class FileBrowser(Transfers, ModalScreen[None]):
             )
         if action == "whole":
             return self._full and self._view[0] > 1
+        if action == "look":
+            return entry is not None and not entry["dir"]
         if action == "download":
             return entry is not None and not entry.get("up")
         if action == "open_app":
             return entry is not None and not entry["dir"]
         return True
+
+    def action_help(self):
+        """List every key."""
+        self.app.push_screen(Help("File browser", keys.BROWSER))
 
     def action_back(self):
         """Step back: the whole picture, the list, no filter, then close."""
@@ -239,10 +281,25 @@ class FileBrowser(Transfers, ModalScreen[None]):
         """Go to the home folder."""
         self._open("~")
 
+    def action_history(self, step):
+        """Go back or forward through the folders you visited."""
+        at = self._at + step
+        if 0 <= at < len(self._trail):
+            self._at, self._stepping = at, True
+            self._open(self._trail[at])
+
+    def action_go_to(self):
+        """Pick a place to go: home, a session's folder, a recent one, a path."""
+        recent = [p for p in reversed(self._trail) if p != self.path]
+        recent = list(dict.fromkeys(recent))[:RECENT]
+        places = [("Home", "~"), ("/", "/")]
+        places += [(f"{name}  ·  {folder}", folder) for name, folder in self.places]
+        places += [(f"recent  ·  {p}", p) for p in recent]
+        self.app.push_screen(GoTo(places), lambda path: path and self._open(path))
+
     def action_reload(self):
         """Read the folder again."""
-        cur = self._cur()
-        self._open(self.path or self._start, select=cur["name"] if cur else "")
+        self._open(self.path or self._start)
 
     def action_hidden(self):
         """Show or hide dotfiles."""
@@ -252,12 +309,8 @@ class FileBrowser(Transfers, ModalScreen[None]):
     def action_sort(self):
         """Switch between sorting by name and newest first."""
         self._newest = not self._newest
-        self._title()
+        self.query_one("#file-columns", Static).update(file_list.header(self._newest))
         self._refill()
-
-    def _refill(self):
-        cur = self._cur()
-        self._fill(cur["name"] if cur else "")
 
     def action_arrow(self, dx, dy):
         """An arrow key outside the list: folders, files, or around a picture."""
@@ -275,32 +328,6 @@ class FileBrowser(Transfers, ModalScreen[None]):
             else:
                 lst.action_cursor_up()
 
-    def action_zoom(self, step):
-        """Look closer at the picture, or step back out."""
-        i = images.ZOOMS.index(self._view[0]) + step
-        if 0 <= i < len(images.ZOOMS):
-            self._show_view(pan((images.ZOOMS[i], *self._view[1:]), 0, 0))
-
-    def action_whole(self):
-        """Show the whole picture again."""
-        self._show_view(_HOME_VIEW)
-
-    def _show_view(self, view):
-        if not self._on_picture() or view == self._view:
-            return
-        self._view = view
-        self.query_one(Picture).show(self._source, view)
-        self._head()
-        self.refresh_bindings()
-
-    def action_page(self, step):
-        """Scroll the text preview by a page."""
-        view = self.query_one("#file-scroll")
-        if step > 0:
-            view.scroll_page_down(animate=False)
-        else:
-            view.scroll_page_up(animate=False)
-
     def action_open(self):
         """Go into the folder, or show the file on its own."""
         entry = self._cur()
@@ -317,6 +344,12 @@ class FileBrowser(Transfers, ModalScreen[None]):
         else:
             self._set_full(not self._full)
 
+    def action_look(self):
+        """Show the file on its own, or go back to the list (quick look)."""
+        entry = self._cur()
+        if entry is not None and not entry["dir"]:
+            self._set_full(not self._full)
+
     def on_option_list_option_selected(self, e: OptionList.OptionSelected) -> None:
         """Enter on a row."""
         e.stop()
@@ -326,11 +359,13 @@ class FileBrowser(Transfers, ModalScreen[None]):
         self._full = full
         self.query_one("#files").set_class(full, "-full")
         if not full:
-            self._view = _HOME_VIEW
+            self._view = HOME_VIEW
             if self._on_picture():
                 self.query_one(Picture).show(self._source, self._view)
             self._head()
             self.query_one(FileList).focus()
+        elif self._on_picture():
+            self._fetch_ahead()
         self.refresh_bindings()
 
     # ---- the / filter ----
@@ -362,197 +397,3 @@ class FileBrowser(Transfers, ModalScreen[None]):
     def on_input_submitted(self, e: Input.Submitted) -> None:
         """Enter in the filter goes back to the list."""
         self.action_filter_done()
-
-    # ---- preview ----
-    def _head(self):
-        """The line above the preview: the file, and what is going on."""
-        entry = self._cur()
-        if entry is None or entry["dir"]:
-            name = "" if entry is None else entry["name"] + "/"
-            self.query_one("#file-head", Static).update(Text(name, style="bold"))
-            return
-        facts = [_size(entry["size"]), f"changed {_mtime(entry['mtime'])}"]
-        if self._on_picture():
-            facts.append(f"{self._source.width}×{self._source.height} px")
-            if self._view[0] > 1:
-                facts.append(f"{self._view[0]}× zoom")
-        line = Text.assemble(
-            (entry["name"], "bold"), ("".join(f"  ·  {f}" for f in facts), "dim")
-        )
-        if self._state:
-            line.append(f"  ·  {self._state}", style=AMBER)
-        line.no_wrap, line.overflow = True, "ellipsis"
-        self.query_one("#file-head", Static).update(line)
-
-    def _stop_timers(self):
-        for timer in self._pending:
-            timer.stop()
-        self._pending = []
-
-    def on_option_list_option_highlighted(
-        self, e: OptionList.OptionHighlighted
-    ) -> None:
-        """Preview the highlighted file once the cursor rests."""
-        self._pv_token += 1
-        token = self._pv_token
-        self._stop_timers()
-        self._step = 1 if e.option_index >= self._last_row else -1
-        self._last_row = e.option_index
-        self.refresh_bindings()
-        entry = self._cur()
-        if entry is None:
-            return
-        self._view = _HOME_VIEW
-        if entry["dir"]:
-            self.reader.abandon("")
-            what = "The folder above." if entry.get("up") else "A folder."
-            self._say(f"{what} Press enter to open it.")
-            return
-        self.reader.abandon(self._join(entry))
-        self._state = "loading…"
-        self._head()
-        self._pending = [
-            self.set_timer(PEEK_DEBOUNCE, lambda: self._preview(entry, token)),
-            # what was showing stays a moment, then makes way for the wait
-            self.set_timer(HOLD, lambda: self._blank(token)),
-        ]
-
-    def _blank(self, token):
-        if token == self._pv_token and self._state:
-            self._say("", keep_state=True)
-
-    def _waits_for_enter(self, entry):
-        return (
-            self.mode != "off"
-            and _is_picture(entry["name"])
-            and entry["size"] > ASK_OVER_BYTES
-            and self._join(entry) not in self._allowed
-        )
-
-    def _preview(self, entry, token):
-        if token != self._pv_token:
-            return
-        path = self._join(entry)
-        if self.mode == "off" or not _is_picture(entry["name"]):
-            self._read_head(entry, path, token)
-        elif self._waits_for_enter(entry):
-            self._details(entry, "A large picture. Press enter to load it.")
-        elif path in self._sources:
-            self._pictured(entry, path, self._sources[path])
-        elif path not in self._fetching:
-            self._fetch(entry, path)
-
-    @work(thread=True, group="files-pv")
-    def _read_head(self, entry, path, token):
-        if token != self._pv_token:
-            return  # the cursor moved on while this waited its turn
-        kind, text = self.reader.head(path)
-        self.app.call_from_thread(self._texted, token, entry, kind, text)
-
-    def _texted(self, token, entry, kind, text):
-        if token != self._pv_token:
-            return
-        if kind == "error":
-            self._details(entry, text)
-        elif kind == "binary":
-            self._details(
-                entry, "No preview for this kind of file. Press o to open it."
-            )
-        elif not text.strip():
-            self._details(entry, "An empty file.")
-        else:
-            more = entry["size"] > len(text.encode())
-            text = _CONTROL.sub("", text.expandtabs(4))
-            lexer = Syntax.guess_lexer(entry["name"], code=text)
-            shown = Syntax(text, lexer, theme="ansi_dark", background_color="default")
-            self._say(shown, state="the start of the file" if more else "")
-
-    @work(thread=True, group="files-pv")
-    def _fetch(self, entry, path):
-        self._fetching.add(path)
-        source = why = None
-        try:
-            data = self.reader.fetch(path, entry["size"])
-            made = images.to_png(data, entry["name"]) if data else None
-            if made is None:
-                why = "Couldn't read this picture."
-            else:
-                try:
-                    source = make_source(made, self.mode)
-                except ValueError as e:
-                    why = f"Can't draw it in this terminal: {e}."
-        finally:
-            self._fetching.discard(path)
-        self.app.call_from_thread(self._fetched, entry, path, source, why)
-
-    def _fetched(self, entry, path, source, why):
-        if source is not None:
-            self._remember(path, source)
-        cur = self._cur()
-        if cur is None or cur["dir"] or self._join(cur) != path:
-            return  # you moved on: it stays cached for when you come back
-        if source is None and path in self.reader.abandoned:
-            # its fetch was cut short while you were elsewhere: start it again
-            self.reader.abandoned.discard(path)
-            self._fetch(entry, path)
-            return
-        self._pictured(entry, path, source, why)
-
-    def _pictured(self, entry, path, source, why=None):
-        self._stop_timers()
-        if source is None:
-            self._details(entry, why)
-            return
-        self._source, self._state = source, ""
-        self.query_one("#file-scroll").display = False
-        pic = self.query_one(Picture)
-        pic.display = True
-        pic.show(source, self._view)
-        self._head()
-        self.refresh_bindings()
-        if self._full:
-            self._fetch_ahead()
-
-    def _fetch_ahead(self):
-        """Fetch the next picture in the direction of travel, for a quick flip."""
-        i = self._last_row + self._step
-        if not 0 <= i < len(self._rows):
-            return
-        entry = self._rows[i]
-        path = self._join(entry)
-        if (
-            not entry["dir"]
-            and _is_picture(entry["name"])
-            and entry["size"] <= ASK_OVER_BYTES
-            and path not in self._sources
-            and path not in self._fetching
-        ):
-            self._fetch(entry, path)
-
-    def _remember(self, path, source):
-        self._sources.pop(path, None)
-        self._sources[path] = source
-        while sum(len(s.png) for s in self._sources.values()) > CACHE_BYTES:
-            self._sources.pop(next(iter(self._sources)))  # the oldest goes first
-
-    def _details(self, entry, note):
-        self._say(Text(f"\n{note}"))
-
-    def _say(self, content, state="", keep_state=False):
-        """Show text in the preview (and take any picture down)."""
-        self._stop_timers()
-        if not keep_state:
-            self._state = state
-        self._source = None
-        pic = self.query_one(Picture)
-        if pic.display:
-            pic.clear()
-            pic.display = False
-        scroll = self.query_one("#file-scroll")
-        scroll.display = True
-        scroll.scroll_home(animate=False)
-        if isinstance(content, str):
-            content = Text(content, style="dim")
-        self.query_one("#file-text", Static).update(content)
-        self._head()
-        self.refresh_bindings()
