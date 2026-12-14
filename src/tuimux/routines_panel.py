@@ -85,7 +85,7 @@ class RoutinesPanel:
 
     def _host_login(self, host):
         # the connect-as login for a computer (its primary row), as the sessions use
-        return next((h[9] for h in self._hosts if h[0] == host and h[10]), "")
+        return next((h.login for h in self._hosts if h.name == host and h.primary), "")
 
     def _routine_info(self, r):
         """(login, probe info or None, its session dict or None) for a routine."""
@@ -131,12 +131,12 @@ class RoutinesPanel:
         # (offline hosts are never probed), or it isn't in the tailnet at all.
         if not self._hosts:
             return False  # discovery hasn't answered yet
-        row = next((h for h in self._hosts if h[0] == host), None)
-        return row is None or row[2] == "offline"
+        row = next((h for h in self._hosts if h.name == host), None)
+        return row is None or row.status == "offline"
 
     def _host_accent(self, host):
         # the machine's colour, as on its sessions and its tmux status bar
-        return next((h[8] for h in self._hosts if h[0] == host and len(h) > 8), "")
+        return next((h.colour for h in self._hosts if h.name == host), "")
 
     def _routine_row(self, r, now):
         """The cells of one routine's row (pure: reads state, starts nothing)."""
@@ -164,7 +164,7 @@ class RoutinesPanel:
 
         "local" is this machine, as the sessions table calls it; the rest come
         from its probes."""
-        if any(h[0] == host and h[1] for h in self._hosts):
+        if any(h.name == host and h.is_local for h in self._hosts):
             return "local"
         infos = [v for (h, _), v in self._results.items() if h == host]
         if any(i.get("reachable") and not i.get("stale") for i in infos):

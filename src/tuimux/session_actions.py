@@ -235,7 +235,7 @@ class SessionActions:
         key = (m["host"], m.get("login", ""))
         sessions = (self._results.get(key) or {}).get("sessions", [])
         folder = next((s["dir"] for s in sessions if s["name"] == m["session"]), "~")
-        local = any(h[0] == m["host"] and h[1] for h in self._hosts)
+        local = any(h.name == m["host"] and h.is_local for h in self._hosts)
         # its sessions' folders, as places to jump to
         places = list(dict.fromkeys((s["name"], s["dir"]) for s in sessions))
         self.push_screen(FileBrowser(*key, folder, local, places))

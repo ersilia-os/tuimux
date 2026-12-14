@@ -10,6 +10,7 @@ from .fmt import (
     _ago,
     _took,
 )
+from .hosts import Host
 from .routines import EARLIER_RUNS, unattended
 from .theme import (
     AMBER,
@@ -107,7 +108,8 @@ def _routine_groups(rlist, hosts):
         routines (phones and tablets can't), with or without any, plus
         computers outside the tailnet that still have routines.
     """
-    order = list(dict.fromkeys(h[0] for h in hosts if h[4] != "consumer"))
+    rows = [Host.of(h) for h in hosts]
+    order = list(dict.fromkeys(h.name for h in rows if h.kind != "consumer"))
     groups = {}
     for r in rlist:
         groups.setdefault(r["host"], []).append(r)

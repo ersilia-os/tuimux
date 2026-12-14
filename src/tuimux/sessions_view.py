@@ -167,7 +167,7 @@ class SessionsView:
         # only under "o" — other people's unreachable stuff) goes BELOW a thin line.
         top, bottom = [], []
         # Your tailnet owner, from the local row — decides what counts as "yours".
-        my_owner = next((h[5] for h in self._hosts if h[1] and len(h) > 5), "")
+        my_owner = next((h.owner for h in self._hosts if h.is_local), "")
         terms = self._filter.split()  # the `/` filter narrows each machine
         for h in self._hosts:
             placed = self._host_rows(h, my_owner)
@@ -186,20 +186,16 @@ class SessionsView:
     def _host_usable(self, h):
         """Whether you can attach right now: this machine, or a box whose SSH
         probe came back OK (busy counts — it answered, just slowly)."""
-        info = self._results.get((h[0], h[9] if len(h) > 9 else ""))
-        return h[1] or bool(info and (info.get("reachable") or info.get("busy")))
+        info = self._results.get((h.name, h.login))
+        return h.is_local or bool(info and (info.get("reachable") or info.get("busy")))
 
     def _visible_hosts(self):
         """The host rows both panels show: yours and those you can use, or
         every one in the org view (``o``)."""
         if self._scope == "org":
             return list(self._hosts)
-        my_owner = next((h[5] for h in self._hosts if h[1] and len(h) > 5), "")
-        return [
-            h
-            for h in self._hosts
-            if (h[5] if len(h) > 5 else "") == my_owner or self._host_usable(h)
-        ]
+        my_owner = next((h.owner for h in self._hosts if h.is_local), "")
+        return [h for h in self._hosts if h.owner == my_owner or self._host_usable(h)]
 
     def _host_rows(self, h, my_owner):
         """One machine's rows: ``(shown, rows)``, or None when it's hidden.
@@ -208,15 +204,21 @@ class SessionsView:
         people's boxes you can't use) only appear under "o", below it."""
         # Tolerate short host tuples (owner/mapping/probe/color/login are newer
         # columns): default to no owner/login and "probe it" (pre-fleet behavior).
-        host, is_local, status, lastseen, kind = h[0], h[1], h[2], h[3], h[4]
-        owner = h[5] if len(h) > 5 else ""
-        mapping = h[6] if len(h) > 6 else ""
-        accent = h[8] if len(h) > 8 else ""  # engine-computed color (may be "")
-        relay = h[11] if len(h) > 11 else ""  # reached through a relay: slow
-        login = h[9] if len(h) > 9 else ""  # this row's SSH user
+        host, is_local, status, lastseen, kind = (
+            h.name,
+            h.is_local,
+            h.status,
+            h.lastseen,
+            h.kind,
+        )
+        owner = h.owner
+        mapping = h.mapping
+        accent = h.colour  # engine-computed color (may be "")
+        relay = h.relay  # reached through a relay: slow
+        login = h.login  # this row's SSH user
         # primary = the host's first/only login; extras (a multi-login host)
         # come as their own rows with primary False, drawn as light sub-headers.
-        primary = h[10] if len(h) > 10 else True
+        primary = h.primary
         key = (host, login)
         info = self._results.get(key)
         consumer = kind == "consumer"

@@ -5,6 +5,7 @@ import os
 import subprocess
 import threading
 from importlib.resources import files
+from typing import NamedTuple
 
 from . import remote, routines
 from .cli import tuimux_bin
@@ -22,6 +23,32 @@ ENGINE = str(files("tuimux").joinpath("engine.sh"))
 # new terminal tabs re-invoke tuimux even when it isn't on the tab's PATH
 # (e.g. installed in a conda env / venv that isn't activated by default).
 _ENV = {**os.environ, "TUIMUX_BIN": tuimux_bin()}
+
+
+class Host(NamedTuple):
+    """One row of the fleet: a computer, as one SSH login sees it.
+
+    A computer with several logins has one row per login; the first is
+    `primary`. Rows compare and save as plain tuples.
+    """
+
+    name: str
+    is_local: bool = False
+    status: str = "online"  # or "offline"
+    lastseen: str = ""  # Tailscale's words, for an offline computer
+    kind: str = "compute"  # or "consumer": a phone or tablet, never probed
+    owner: str = ""
+    mapping: str = ""  # the login you set for it, if any
+    probe: bool = True
+    colour: str = ""  # the engine's accent, shared with the tmux status bar
+    login: str = ""
+    primary: bool = True
+    relay: str = ""  # the Tailscale relay it is reached through, if any
+
+    @classmethod
+    def of(cls, row):
+        """`row` as a `Host`; a shorter tuple takes the defaults for the rest."""
+        return row if isinstance(row, cls) else cls(*row)
 
 
 def _run(args, timeout=None, input=None):
@@ -216,11 +243,9 @@ def fetch_hosts(scope="mine"):
 
     Returns
     -------
-    list of tuple
-        One row per (machine, login): name, is_local, status, last seen, kind,
-        owner, mapping, probe, colour, login, primary and relay (the Tailscale
-        relay it is reached through, empty for a direct link). Your own
-        machines come first, phones and tablets last.
+    list of Host
+        One row per (machine, login). Your own machines come first, phones
+        and tablets last.
     """
     args = ["__hosts", "org"] if scope == "org" else ["__hosts"]
     res = []
@@ -246,27 +271,13 @@ def fetch_hosts(scope="mine"):
         # (drawn as a sub-row). Default 1 for older engine output.
         primary = parts[10].strip() != "0" if len(parts) > 10 else True
         relay = parts[11].strip() if len(parts) > 11 else ""
-        res.append(
-            (
-                name,
-                is_local,
-                status,
-                lastseen,
-                kind,
-                owner,
-                mapping,
-                probe,
-                color,
-                login,
-                primary,
-                relay,
-            )
-        )
+        row = (name, is_local, status, lastseen, kind, owner, mapping, probe)
+        res.append(Host(*row, color, login, primary, relay))
     # Order: your own machines first (so the fleet view still opens on you), then
     # other owners grouped together, consumers (phones/tablets) always last. Stable
     # sort keeps the engine's self-leads order within each group.
-    my_owner = next((r[5] for r in res if r[1]), "")
-    res.sort(key=lambda r: (r[4] == "consumer", r[5] != my_owner, r[5]))
+    my_owner = next((r.owner for r in res if r.is_local), "")
+    res.sort(key=lambda r: (r.kind == "consumer", r.owner != my_owner, r.owner))
     return res
 
 
@@ -290,10 +301,9 @@ def probe(host, login):
 
 
 def _probe_or_offline(h):
-    name, _is_local, status, lastseen = h[0], h[1], h[2], h[3]
-    login = h[9] if len(h) > 9 else ""
-    if status == "offline":
+    h = Host.of(h)
+    if h.status == "offline":
         # Tailscale already reports it down — skip the SSH probe (and its timeout).
-        info = empty_info(lastseen=lastseen)
+        info = empty_info(lastseen=h.lastseen)
         return (h, info)
-    return (h, probe(name, login))
+    return (h, probe(h.name, h.login))

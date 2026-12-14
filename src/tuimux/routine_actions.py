@@ -100,8 +100,8 @@ class RoutineActions:
     def _compute_hosts(self, also=""):
         names = []
         for h in self._hosts:
-            if h[4] != "consumer" and h[0] not in names:
-                names.append(h[0])
+            if h.kind != "consumer" and h.name not in names:
+                names.append(h.name)
         if also and also not in names:
             names.insert(0, also)
         return names or ["?"]

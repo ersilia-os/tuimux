@@ -4,6 +4,7 @@ import json
 import os
 
 from .fmt import _uptime
+from .hosts import Host
 
 # Last-known hosts + sessions, saved on exit and shown (dimmed) at the next launch
 # while the real probes run, so the table is useful from the first frame.
@@ -56,12 +57,8 @@ def load_snapshot(path):
     try:
         with open(path) as f:
             data = json.load(f)
-        # rows saved before the relay field (11 items) load with none
-        hosts = [
-            tuple(h) + ("",) * (12 - len(h))
-            for h in data["hosts"]
-            if len(h) in (11, 12)
-        ]
+        # a row saved by an older version is shorter: Host fills in the rest
+        hosts = [Host(*h) for h in data["hosts"] if 4 <= len(h) <= len(Host._fields)]
         snap = {}
         for k, sessions in data["snap"].items():
             host, _, login = k.partition("\t")

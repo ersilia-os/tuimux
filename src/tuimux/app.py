@@ -142,8 +142,7 @@ class Tuimux(
     def __init__(self):
         super().__init__()
         self.row_meta = []
-        # [(name, is_local, status, lastseen)] from the last host scan
-        self._hosts = []
+        self._hosts = []  # the fleet's rows (hosts.Host), from the last host scan
         # host -> probe info, filled in incrementally as probes land
         self._results = {}
         # hosts with a probe currently in flight (avoid double-probing)
@@ -276,8 +275,8 @@ class Tuimux(
             return
         self._hosts, self._snap = hosts, snap
         for h in hosts:
-            key = (h[0], h[9])
-            if h[2] != "offline" and key in snap:
+            key = (h.name, h.login)
+            if h.status != "offline" and key in snap:
                 self._results[key] = empty_info(
                     reachable=True, sessions=snap[key], stale=True
                 )

@@ -16,7 +16,7 @@ from .config import (
 from .fmt import (
     _title_parts,
 )
-from .hosts import _ENV, _probe_or_offline, _run, fetch_hosts
+from .hosts import _ENV, Host, _probe_or_offline, _run, fetch_hosts
 from .probe import reconcile_sessions
 
 
@@ -64,13 +64,23 @@ class Fleet:
         if self._preview_on and self._preview_key is not None:
             self._peek_one(self._preview_key)
 
+    @property
+    def _hosts(self):
+        """The fleet's rows, from the last host scan (or the snapshot)."""
+        return self._fleet
+
+    @_hosts.setter
+    def _hosts(self, rows):
+        # the one way in: every row is a full Host, whatever built it
+        self._fleet = [Host.of(h) for h in rows]
+
     @work(exclusive=True, thread=True, group="hosts")
     def _load_hosts(self):
         hosts = fetch_hosts(self._scope)
         # No computer but this one: ask Tailscale why, so the frame can say it
         # (logged out, as when its key expires, looks like an empty tailnet).
         state = "ok"
-        if not any(not h[1] for h in hosts):
+        if not any(not h.is_local for h in hosts):
             state = _run(["__tailscale"], timeout=HOSTS_TIMEOUT).stdout.strip() or "ok"
         self.call_from_thread(self._kick, hosts, state)
 
@@ -79,30 +89,27 @@ class Fleet:
             self._tailscale = tailscale
             self._refresh_badge()
         self._hosts = hosts
+        hosts = self._hosts  # as Host rows
         # Tell the engine which host is us, so per-host probes skip the tailscale
         # lookups self_host would otherwise run on every call.
         for h in hosts:
-            if h[1]:  # is_local
-                _ENV["TUIMUX_SELF_HOST"] = h[0]
+            if h.is_local:
+                _ENV["TUIMUX_SELF_HOST"] = h.name
                 break
         for h in hosts:  # a remembered host that went offline isn't "usable"
-            if h[2] == "offline" and self._results.get((h[0], h[9]), {}).get("stale"):
-                del self._results[(h[0], h[9])]
+            if h.status == "offline" and self._results.get((h.name, h.login), {}).get(
+                "stale"
+            ):
+                del self._results[(h.name, h.login)]
         self._render()  # show machines right away, before any probe returns
         now = time.monotonic()
         for h in hosts:
-            name, kind, want_probe, login = (
-                h[0],
-                h[4],
-                h[7],
-                (h[9] if len(h) > 9 else ""),
-            )
             # Phones/tablets (status only) and offline hosts (probe flag 0) are never
             # SSH'd. A host with several mapped logins fans out to several rows — probe
             # each (host,login) separately, since each login has its own tmux server.
-            if kind == "consumer" or not want_probe:
+            if h.kind == "consumer" or not h.probe:
                 continue
-            key = (name, login)
+            key = (h.name, h.login)
             if key in self._probing:
                 continue
             # The default view probes the whole fleet to find boxes you can log into.
@@ -128,8 +135,8 @@ class Fleet:
         # CPU, RAM and GPU for the header rows: one read per computer we reached,
         # on its own slower cadence so the session probe stays as fast as it was.
         for h in hosts:
-            host, login = h[0], (h[9] if len(h) > 9 else "")
-            if not (h[10] if len(h) > 10 else True):
+            host, login = h.name, h.login
+            if not h.primary:
                 continue  # an extra login on a host already read
             info = self._results.get((host, login)) or {}
             if not info.get("reachable"):
@@ -168,7 +175,7 @@ class Fleet:
         # Re-probe one machine right away (after an action on it), bypassing the
         # refresh cadence so the change shows up in about one round trip.
         key = (host, login)
-        h = next((h for h in self._hosts if (h[0], h[9]) == key), None)
+        h = next((h for h in self._hosts if (h.name, h.login) == key), None)
         if h is None or key in self._probing:
             return
         self._last_probe[key] = time.monotonic()
