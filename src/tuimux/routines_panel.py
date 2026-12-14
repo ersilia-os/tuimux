@@ -25,10 +25,7 @@ from .routine_cells import (
     _routine_summary,
 )
 from .routines import ROUTINE_RETRY, unattended
-from .theme import (
-    STEEL,
-    _marker,
-)
+from .theme import STEEL, _marker, cell_text
 
 # How often (seconds) a working unattended run's computer is asked whether the
 # run has ended (its session no longer closes to say so).
@@ -237,14 +234,14 @@ class RoutinesPanel:
             for i, cells in enumerate(rows):
                 for c, cell in enumerate(cells):
                     if cell != self._last_rsig[i][c]:
-                        t.update_cell_at(Coordinate(i, c), self._cell(cell))
+                        t.update_cell_at(Coordinate(i, c), cell_text(cell))
         else:
             if self._rrecolumn:
                 self._rrecolumn = False
                 self._set_columns(t, self._rcols)
             else:
                 t.clear()
-            t.add_rows(tuple(self._cell(c) for c in cells) for cells in rows)
+            t.add_rows(tuple(cell_text(c) for c in cells) for cells in rows)
             if rows:
                 t.move_cursor(row=_keep_cursor(old_meta, meta, prev))
         self._last_rsig = sig

@@ -11,7 +11,6 @@ import shutil
 import sys
 import time
 
-from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -25,9 +24,7 @@ from textual.widgets import (
 
 from . import hosts
 from .config import HOSTS_TIMEOUT, REFRESH, WINDOWS_TIMEOUT
-from .fleet import (
-    Fleet,
-)
+from .fleet import Fleet, tailscale_note
 from .hosts import _ENV, _run
 from .layout import Layout
 from .preview import (
@@ -48,9 +45,7 @@ from .screens import (
     RoutineTable,
     SessionTable,
 )
-from .session_actions import (
-    SessionActions,
-)
+from .session_actions import SESSION_KEYS, SessionActions
 from .session_filter import (
     FilterInput,
     SessionFilter,
@@ -63,46 +58,10 @@ from .theme import (
     AMBER,
     APP_CSS,
     THEME,
+    cell_text,
 )
 
-# Session-table actions, hidden from the footer while the routines panel has focus.
 TITLE = "tuimux by Ersilia"  # on the sessions frame
-
-
-def tailscale_note(state):
-    """What the sessions frame says when Tailscale shows no tailnet.
-
-    Parameters
-    ----------
-    state : str
-        The engine's ``__tailscale`` answer: "ok", "logged out", "stopped"
-        or "missing".
-
-    Returns
-    -------
-    str
-        The warning and how to fix it; empty when all is well.
-    """
-    return {
-        "logged out": "Tailscale is logged out: run tailscale up",
-        "stopped": "Tailscale is stopped: run tailscale up",
-        "missing": "Tailscale is not installed",
-    }.get(state, "")
-
-
-_SESSION_ACTIONS = {
-    "menu",
-    "window",
-    "rename",
-    "detach",
-    "fit",
-    "browse",
-    "close",
-    "awake",
-    "login",
-    "filter",
-    "next_waiting",
-}
 
 
 class Tuimux(
@@ -222,11 +181,7 @@ class Tuimux(
         # While the routines panel has focus, the session keys don't apply (and
         # drop out of the footer) — its own n/e/x/space take over.
         focused = self.focused
-        if (
-            action in _SESSION_ACTIONS
-            and focused is not None
-            and focused is self._rtable
-        ):
+        if action in SESSION_KEYS and focused is not None and focused is self._rtable:
             return False
         if action == "to_panel":  # nowhere to go while the routines are hidden
             return self._panel == "routines"
@@ -443,13 +398,6 @@ class Tuimux(
         if wid:
             _ENV["TUIMUX_SELF_WINID"] = wid
 
-    @staticmethod
-    def _cell(segments):
-        txt = Text()
-        for text, style in segments:
-            txt.append(text, style=style or None)
-        return txt
-
     def _request_render(self):
         # Coalesce bursts of updates (each probe result, each window scan) into a
         # single _view() rebuild. Without this, N probes landing in a cycle trigger
@@ -492,7 +440,7 @@ class Tuimux(
                 old = self._last_cells[r]
                 for c, cell in enumerate(cells):
                     if cell != old[c]:
-                        t.update_cell_at(Coordinate(r, c), self._cell(cell))
+                        t.update_cell_at(Coordinate(r, c), cell_text(cell))
         else:
             prev = t.cursor_row
             sel = self._cur()
@@ -505,7 +453,7 @@ class Tuimux(
                     self._set_columns(t, self._cols)
                 else:
                     t.clear()
-                t.add_rows(tuple(self._cell(c) for c in cells) for cells in cells_only)
+                t.add_rows(tuple(cell_text(c) for c in cells) for cells in cells_only)
             if rows:
                 # keep the cursor on the same logical row, not the same index —
                 # rows shift as machines resolve and sessions come and go.

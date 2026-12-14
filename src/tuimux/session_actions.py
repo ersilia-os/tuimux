@@ -81,6 +81,11 @@ def _machine_options(meta):
     return opts
 
 
+# The keys that act on the sessions table: they don't apply, and leave the
+# footer, while the routines panel has focus.
+SESSION_KEYS = {"menu", "rename", "detach", "browse", "close", "filter", "next_waiting"}
+
+
 class SessionActions:
     """The sessions table's key actions (mixed into Tuimux)."""
 

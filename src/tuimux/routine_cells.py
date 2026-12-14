@@ -279,7 +279,7 @@ def _routine_status(
                     None,
                 )
             return (f"done {_day(done_at, now)} ✓ · open", "dim", None)
-        if unattended or st in ("running", "working"):  # claude -p, or busy
+        if unattended or st == "running":  # claude -p, or busy
             return (f"working{'.' * (tick % 4):<3} · {tail}", "", None)
         if due:  # the next run is owed but this one was never finished
             return (f"finish it · {tail}", AMBER, "to finish")

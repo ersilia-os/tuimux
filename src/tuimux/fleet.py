@@ -20,6 +20,27 @@ from .hosts import _ENV, Host, _probe_or_offline, _run, fetch_hosts
 from .probe import reconcile_sessions
 
 
+def tailscale_note(state):
+    """What the sessions frame says when Tailscale shows no tailnet.
+
+    Parameters
+    ----------
+    state : str
+        The engine's ``__tailscale`` answer: "ok", "logged out", "stopped"
+        or "missing".
+
+    Returns
+    -------
+    str
+        The warning and how to fix it; empty when all is well.
+    """
+    return {
+        "logged out": "Tailscale is logged out: run tailscale up",
+        "stopped": "Tailscale is stopped: run tailscale up",
+        "missing": "Tailscale is not installed",
+    }.get(state, "")
+
+
 class Fleet:
     """Keeps the hosts, probe results and terminal windows fresh (mixed into Tuimux)."""
 
