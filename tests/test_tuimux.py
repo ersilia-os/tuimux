@@ -651,7 +651,8 @@ def test_view_status_words_per_state():
         _cell_text(cells[0]).strip().lstrip("●○◐ "): _cell_text(cells[1])
         for cells, _ in rows
     }
-    assert status["me"] == "local"
+    # a cup after the name says the computer is kept awake
+    assert status.pop("me  ☕") == "local"
     assert status["rem"] == "online"
     assert status["busyh"] == "busy"
     assert status["noss"] == "no ssh"
@@ -909,15 +910,19 @@ def test_open_in_cell():
 
     # a local tab → just that one token; the host attachment is implied
     assert cell({"name": "main", "attached": True, "nclients": 1}) == ["this window"]
-    assert cell({"name": "build", "attached": True, "nclients": 1}) == ["other window"]
+    assert cell({"name": "build", "attached": True, "nclients": 1}) == [
+        "another window"
+    ]
     # a local tab wins even if the host shows it detached (you can still jump there)
     assert cell({"name": "main", "attached": False, "nclients": 0}) == ["this window"]
-    # no local tab → "— · <attachment on the owning host>"
-    assert cell({"name": "x", "attached": False, "nclients": 0}) == ["—", "detached"]
-    assert cell({"name": "zzz", "attached": True, "nclients": 1}) == ["—", "1 client"]
-    assert cell({"name": "zzz", "attached": True, "nclients": 2}) == ["—", "2 clients"]
+    # no local tab → who holds it on the host that runs it, in plain words
+    assert cell({"name": "x", "attached": False, "nclients": 0}) == ["in background"]
+    assert cell({"name": "zzz", "attached": True, "nclients": 1}) == ["elsewhere"]
+    assert cell({"name": "zzz", "attached": True, "nclients": 2}) == [
+        "elsewhere (2 clients)"
+    ]
     # switch-client'd away: attached with no client line → still a held client
-    assert cell({"name": "zzz", "attached": True, "nclients": 0}) == ["—", "1 client"]
+    assert cell({"name": "zzz", "attached": True, "nclients": 0}) == ["elsewhere"]
     # we never say "on host" anymore (confusing for local sessions)
     for s in (
         {"name": "main", "attached": True, "nclients": 1},
@@ -984,10 +989,10 @@ def test_waiting_agent_is_amber_working_is_not():
         }
     }
     rows = _view_for(hosts, results)
-    state = {}  # session name → STATE cell styles (col 2)
+    state = {}  # session name → STATE cell styles
     for c, m in rows:
         if m.get("session") in ("w", "k"):
-            state[m["session"]] = _cell_styles(c[2])
+            state[m["session"]] = _cell_styles(c[theme._COLS.index("state")])
     assert theme.AMBER in state["w"]  # waiting wants you → amber
     assert theme.AMBER not in state["k"]  # working is calm
 
@@ -1745,7 +1750,8 @@ def test_offline_host_with_probe_zero_renders_offline():
     )  # org scope — a teammate's offline box is hidden by default
     cells, meta = rows[0]
     assert meta["action"] == "none"
-    assert "offline" in _cell_text(cells[1]) and "3h ago" in _cell_text(cells[2])
+    assert "offline" in _cell_text(cells[1])
+    assert _cell_text(cells[theme._COLS.index("folder")]) == "last seen 3h ago"
     dot = next(t.strip() for t, _ in cells[0] if t.strip() in ("●", "○"))
     assert dot == "○"
 
@@ -2168,7 +2174,7 @@ def test_no_ssh_hint_adapts_to_owner():
         if m.get("session") is None and m.get("host")
     }
     assert hint["mine-x"] == "tailscale up --ssh"  # your own box → enable SSH there
-    assert "press u" in hint["their-x"]  # teammate box → map a login
+    assert hint["their-x"] == "no account"  # teammate box: its menu maps a login
 
 
 def test_running_state_animates_ellipsis():
@@ -2494,8 +2500,8 @@ def test_pending_action_shows_at_once_and_rename_shows_new_name():
     a._act("kill", "box", "u", "other")
     rows = a._view()
     old = _row_named(rows, "old")
-    assert "new" in _cell_text(old[0]) and _cell_text(old[2]) == "renaming…"
-    assert _cell_text(_row_named(rows, "other")[2]) == "closing…"
+    assert "new" in _cell_text(old[0]) and _cell_text(old[1]) == "renaming…"
+    assert _cell_text(_row_named(rows, "other")[1]) == "closing…"
 
 
 def test_only_a_probe_started_after_the_action_clears_it():
@@ -2506,9 +2512,9 @@ def test_only_a_probe_started_after_the_action_clears_it():
     a._act("detach", "box", "u", "s")
     info = {"reachable": True, "awake": False, "sessions": [_live("s")]}
     a._got(("box", "u"), info, started=before)  # older, in-flight probe
-    assert _cell_text(_row_named(a._view(), "s")[2]) == "detaching…"
+    assert _cell_text(_row_named(a._view(), "s")[1]) == "detaching…"
     a._got(("box", "u"), info, started=app.time.monotonic())
-    assert _cell_text(_row_named(a._view(), "s")[2]) == "idle"
+    assert _cell_text(_row_named(a._view(), "s")[1]) == "idle"
 
 
 def test_stale_snapshot_rows_are_dim_but_actionable():
@@ -3261,16 +3267,144 @@ def test_next_run_shows_the_date():
 
 
 def test_routines_columns_line_up_with_the_sessions_columns():
-    def starts(widths):
+    def starts(columns):
         out, x = [], 0
-        for w in widths:
+        for _, _, w in columns:
             out.append(x)
             x += w + 2  # each cell has 1 column of padding on both sides
         return out
 
-    sessions = starts(w for _, _, w in theme.SESSION_COLUMNS)
-    routines = starts(theme._span_width(keys) for _, _, keys in theme.ROUTINE_COLUMNS)
-    assert set(routines) <= set(sessions)
+    for width in (70, 90, 110, 130, 160, 200):
+        sessions = theme.fit_columns(width)
+        routines = theme.routine_columns(sessions)
+        assert set(starts(routines)) <= set(starts(sessions))
+        keys = [key for key, _, _ in routines]
+        # what a routine is, how it is doing and when it runs next always show
+        assert {"name", "status", "next"} <= set(keys)
+
+
+def test_columns_fit_the_window_and_go_in_a_set_order():
+    def keys(width, **kw):
+        return [key for key, _, _ in theme.fit_columns(width, **kw)]
+
+    every = [key for key, _, _, _ in theme.SESSION_COLUMNS]
+    for width in range(62, 240, 7):
+        for who in (True, False):
+            cols = theme.fit_columns(width, owner=who, user=who)
+            assert sum(w + 2 for _, _, w in cols) <= width  # never wider
+            assert [k for k, _, _ in cols][:2] == ["name", "state"]
+    assert keys(200) == every  # room for everything
+    # the same owner and user on every row: those two columns say nothing
+    assert "owner" not in keys(200, owner=False, user=False)
+    # narrower: SSH USER and OWNER go first, CPU · RAM · GPU last
+    assert keys(150) == [k for k in every if k != "user"]
+    assert keys(122) == ["name", "state", "folder", "tabs", "open", "capacity"]
+    assert keys(110) == ["name", "state", "folder", "open", "capacity"]
+    assert keys(85) == ["name", "state", "folder", "capacity"]
+    assert keys(70) == ["name", "state", "folder"]
+    # spare room goes to FOLDER and NAME, never past the window
+    wide = dict((k, w) for k, _, w in theme.fit_columns(230))
+    assert wide["folder"] > theme.SESSION_WIDTHS["folder"]
+
+
+def test_layout_hides_columns_that_say_one_thing():
+    from tuimux import layout
+
+    owner = theme._COLS.index("owner")
+
+    def row(who):
+        cells = [()] * len(theme._COLS)
+        cells[owner] = ((who, "dim"),) if who else ()
+        return (tuple(cells), {})
+
+    assert not layout._varies([row("me@"), row(""), row("me@")], owner)
+    assert layout._varies([row("me@"), row("arnau@")], owner)
+
+
+def test_computer_menu_and_relay_marker():
+    from tuimux import session_actions
+
+    up = session_actions._machine_options({"action": "machine", "awake": False})
+    assert [act for _, act in up] == ["browse", "new", "awake", "login", "console"]
+    assert "keep it awake" in up[2][0]
+    kept = session_actions._machine_options({"action": "machine", "awake": True})
+    assert "sleep" in kept[2][0]
+    # a computer you can't use: only what could fix that
+    down = session_actions._machine_options({"action": "none"})
+    assert [act for _, act in down] == ["login", "console"]
+
+    base = {"reachable": True, "busy": False, "notmux": False, "awake": False}
+    hosts = [
+        (
+            "far",
+            False,
+            "online",
+            "",
+            "compute",
+            "me",
+            "",
+            True,
+            "#abc",
+            "u",
+            True,
+            "par",
+        ),
+        ("near", False, "online", "", "compute", "me", "", True, "#abc", "u", True, ""),
+    ]
+    results = {name: {**base, "sessions": []} for name in ("far", "near")}
+    rows = _view_for(hosts, results)
+    state = {
+        m["host"]: c[theme._COLS.index("state")]
+        for c, m in rows
+        if m["action"] == "machine"
+    }
+    assert _cell_text(state["far"]) == "online · relay"
+    assert theme.AMBER in _cell_styles(state["far"])  # a slow link: worth a look
+    assert _cell_text(state["near"]) == "online"
+
+
+def test_engine_reports_the_relay_of_a_host():
+    rows = [
+        ln.split("\t") for ln in _engine_eval("hosts_data", scope="org").splitlines()
+    ]
+    assert all(len(r) == 12 for r in rows)
+    assert {r[0]: r[11] for r in rows}["mybox"] == ""
+
+
+def test_footer_is_short_and_help_lists_every_key():
+    from tuimux import keys
+
+    shown = [b for b in app.Tuimux.BINDINGS if b.show]
+    assert len(shown) <= 7  # plus the table's own "enter"
+    bound = [b.key for b in app.Tuimux.BINDINGS]
+    assert len(bound) == len(set(bound))  # no key bound twice
+    listed = " ".join(key for _, rows in keys.DASHBOARD for key, _ in rows).split()
+    for key in (
+        "enter",
+        "space",
+        "tab",
+        "n",
+        "d",
+        "x",
+        "b",
+        "o",
+        "/",
+        "j",
+        "v",
+        "r",
+        "?",
+        "q",
+    ):
+        assert key in listed
+    # what moved into the menus is no longer a key
+    assert not {"w", "f", "a", "u", "c", "m"} & set(bound)
+    # the tables move the keyboard between them, and say so in the footer
+    from tuimux import screens
+
+    for table in (screens.SessionTable, screens.RoutineTable):
+        assert any(b.key == "tab" and b.show for b in table.BINDINGS)
+    # everything in a frame starts on one column: its padding plus a cell's
+    assert "padding: 1 1 0 1;" in theme.APP_CSS
 
 
 def test_failed_unattended_run_is_kept_and_shown():
@@ -3338,7 +3472,7 @@ def test_capacity_cell_says_how_big_and_how_busy_a_computer_is():
 
 
 def test_capacity_cell_drops_the_gpu_model_to_fit_its_column():
-    width = dict((k, w) for k, _, w in theme.SESSION_COLUMNS)["capacity"]
+    width = theme.SESSION_WIDTHS["capacity"]
     big = "CPU|128|128\nMEM|500000|524288\n"
     cards = "GPU|NVIDIA RTX A6000|0|0|49140\n" * 8
     assert _capacity_text(big + cards) == "128c 100% · 512G 95% · 8/8 free"
@@ -3348,6 +3482,9 @@ def test_capacity_cell_drops_the_gpu_model_to_fit_its_column():
     usual = "CPU|64|59\nMEM|31000|524288\n" + cards[: len(cards) // 2]
     assert _capacity_text(usual) == "64c 92% · 512G 6% · 4×A6000 4 free"
     assert len(_capacity_text(usual)) <= width
+    # a narrow window's column: the GPU goes, the rest stays whole
+    narrow = capacity.cell(capacity.parse(usual), 18)
+    assert _cell_text(narrow) == "64c 92% · 512G 6%"
 
 
 def test_capacity_parts_turn_amber_one_by_one():

@@ -9,7 +9,7 @@ from datetime import datetime
 from rich.text import Text
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (
     Checkbox,
@@ -203,9 +203,14 @@ class Help(ModalScreen[None]):
                 body.append(f"  {key:<{width}}", f"bold {STEEL}")
                 body.append(f"   {what}\n", "dim")
         body.rstrip()
-        with Vertical(id="help"):
+        # a scrolling box, in focus: the arrows reach the end in a small window
+        with VerticalScroll(id="help"):
             yield Label(Text(f"{self.title_text}\n", "bold"))
             yield Label(body)
+
+    def on_mount(self):
+        """Take the focus, so the arrow keys scroll the list."""
+        self.query_one("#help").focus()
 
     def action_close(self):
         """Close the help."""
@@ -267,17 +272,27 @@ class SessionTable(DataTable):
     """The sessions table: enter opens the highlighted session."""
 
     # DataTable already binds enter→select_cursor (hidden) which posts RowSelected;
-    # we just make it visible on the footer as "open tab". Doing it here — on the
+    # we just make it visible on the footer as "open". Doing it here — on the
     # focused widget — instead of an app-level priority binding is crucial: a
     # priority binding fires app-wide and would hijack Enter inside the modal
     # menus (selecting a menu option, submitting a rename), breaking them.
     # `right` (drill into the row → actions menu) is also bound here because the
     # table's own column-nav binding would otherwise shadow an app-level one.
     BINDINGS = [
-        Binding("enter", "select_cursor", "open tab", key_display="enter"),
+        Binding("enter", "select_cursor", "open", key_display="enter"),
         Binding("right", "app.menu", "menu", show=False),  # app.* → App.action_menu
         Binding("escape", "app.filter_clear", "clear filter", show=False),
+        # offered only while the routines panel is open (Tuimux.check_action)
+        Binding("tab", "app.to_panel('routines')", "routines", key_display="tab"),
+        Binding("shift+tab", "app.to_panel('routines')", show=False),
     ]
+
+    def action_cursor_down(self):
+        """Move down; from the last row, on into the routines when they show."""
+        if self.cursor_row >= self.row_count - 1 and self.app._panel == "routines":
+            self.app.action_to_panel("routines", across=True)
+        else:
+            super().action_cursor_down()
 
 
 def _keys(*pairs):
@@ -518,6 +533,9 @@ class RoutineTable(DataTable):
 
     BINDINGS = [
         Binding("enter", "select_cursor", "run", key_display="enter"),
+        Binding("tab", "app.to_panel('sessions')", "sessions", key_display="tab"),
+        Binding("shift+tab", "app.to_panel('sessions')", show=False),
+        Binding("escape", "app.to_panel('sessions')", show=False),
         Binding("n", "app.routine_new", "new"),
         Binding("e", "app.routine_edit", "edit"),
         Binding("d", "app.routine_done", "done"),
@@ -527,3 +545,10 @@ class RoutineTable(DataTable):
         Binding("c", "app.routine_copy", "duplicate", show=False),
         Binding("E", "app.routine_editor", "prompt in $EDITOR", show=False),
     ]
+
+    def action_cursor_up(self):
+        """Move up; from the first row, back into the sessions."""
+        if self.cursor_row <= 0:
+            self.app.action_to_panel("sessions", across=True)
+        else:
+            super().action_cursor_up()

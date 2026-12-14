@@ -14,7 +14,7 @@
 - `src/tuimux/engine.sh` — the bash engine. It does discovery (`tailscale status`), probing over Tailscale SSH, tmux actions, and drives the local terminal emulator. It also implements every subcommand (`attach`, `detach`, `autostart`, `mouse`, `login`, `devices`, `doctor`) and the internal `__*` commands the dashboard calls.
 - `src/tuimux/app.py` — the Textual dashboard: the `Tuimux` app, its lifecycle and rendering. It composes the panels below as mixins, and calls the engine through `hosts.py`.
   - `hosts.py` — talking to machines: engine calls, SSH probes, host actions, snapshots. `fmt.py` — display formatting (ages, folders, session names).
-  - `theme.py` — palette, Textual theme, stylesheet, and the column grid both tables share.
+  - `theme.py` — palette, Textual theme, stylesheet, and the column grid both tables share (`fit_columns` chooses the columns a window has room for). `layout.py` applies it on resize. `keys.py` lists every key for the `?` help screens: the footers show only the main ones, so a new key goes in `keys.py` too.
   - `sessions_view.py` — `_view`, the sessions table's view-model the tests exercise directly. `fleet.py` keeps hosts and probes fresh; `capacity.py` reads and formats each machine's CPU, RAM and GPU for its header row; `preview.py` mirrors the highlighted pane; `session_actions.py` holds the session keys; `session_filter.py` the `/` filter and the jump to waiting sessions.
   - `routines_panel.py`, `routine_cells.py`, `routine_actions.py` — the routines panel: rendering and scheduling, its pure cell/status helpers, and its keys. `routines.py` is the registry and run state.
   - `screens.py` — dialogs, the routine form, and the two `DataTable`s.

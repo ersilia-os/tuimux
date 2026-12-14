@@ -86,14 +86,14 @@ class Preview:
         height = self._preview.size.height or PREVIEW_LINES
         lines = _preview_tail(raw, height)
         if not lines:
-            self._preview.update(Text("  (pane is empty)", style="dim italic"))
+            self._preview.update(Text("(pane is empty)", style="dim italic"))
             return
         self._preview.update(Text.from_ansi("\n".join(lines)))
 
     def _set_preview_idle(self):
         self._preview.border_title = "preview"
         self._preview.update(
-            Text("  Move to a session to preview its output.", style="dim italic")
+            Text("Move to a session to preview its output.", style="dim italic")
         )
 
     def action_panel(self):

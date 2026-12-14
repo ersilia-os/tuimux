@@ -7,6 +7,7 @@ import time
 
 from textual import work
 
+from . import keys
 from .browser import FileBrowser
 from .hosts import (
     _ENV,
@@ -19,6 +20,7 @@ from .hosts import (
 from .screens import (
     Ask,
     Confirm,
+    Help,
     Menu,
 )
 
@@ -56,6 +58,32 @@ def _session_options(meta):
         opts.append(("⏏  detach (close its tab, keep running)", "detach"))
         opts.append(("⤢  fit to the terminal (clear the dots)", "fit"))
     opts.append(("✕  close (kill session)", "close"))
+    return opts
+
+
+def _machine_options(meta):
+    """The menu for a computer's row: ``[(label, action_id)]``.
+
+    Parameters
+    ----------
+    meta : dict
+        The row's meta: ``action`` is "machine" for a computer you can use
+        (``awake`` says whether it is kept awake), "none" for one you can't.
+
+    Returns
+    -------
+    list of tuple
+    """
+    opts = []
+    if meta["action"] == "machine":
+        awake = "☕  let it sleep again" if meta.get("awake") else "☕  keep it awake"
+        opts = [
+            ("▤  browse its files", "browse"),
+            ("＋  new session", "new"),
+            (awake, "awake"),
+        ]
+    opts.append(("@  set the SSH user", "login"))
+    opts.append(("⌂  Tailscale console (in the browser)", "console"))
     return opts
 
 
@@ -125,9 +153,14 @@ class SessionActions:
             self.action_open()
 
     def action_menu(self):
-        """Show the actions for the highlighted session."""
+        """Show the actions for the highlighted session, or computer."""
         m = self._cur()
-        if not m or m["action"] not in ("attach", "new"):
+        if not m:
+            return
+        if m["action"] not in ("attach", "new"):
+            # a computer's own row (not a phone, a remembered session or the rule)
+            if m.get("host") and m.get("session") is None and not m.get("consumer"):
+                self._machine_menu(m)
             return
         handlers = {
             "window": self.action_window,
@@ -144,6 +177,27 @@ class SessionActions:
 
         title = m["session"] if m["action"] == "attach" else "new session"
         self.push_screen(Menu(title, _session_options(m)), chosen)
+
+    def _machine_menu(self, m):
+        handlers = {
+            "browse": self.action_browse,
+            "new": lambda: self._new_session(m),
+            "awake": self.action_awake,
+            "login": self.action_login,
+            "console": self.action_console,
+        }
+        self.push_screen(
+            Menu(m["host"], _machine_options(m)),
+            lambda act: handlers[act]() if act in handlers else None,
+        )
+
+    def _new_session(self, m):
+        self._spawn(["__open", "tab", m["host"], m.get("login", ""), "__NEW__", "new"])
+        self._after_open()
+
+    def action_help(self):
+        """List every key."""
+        self.push_screen(Help("tuimux", keys.DASHBOARD))
 
     def action_open(self):
         """Open the highlighted session in a tab (focus it if already open)."""

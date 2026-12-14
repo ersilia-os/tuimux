@@ -20,7 +20,6 @@ from textual.coordinate import Coordinate
 from textual.widgets import (
     DataTable,
     Footer,
-    Header,
     Static,
 )
 
@@ -38,6 +37,7 @@ from .hosts import (
     load_snapshot,
     save_snapshot,
 )
+from .layout import Layout
 from .preview import (
     Preview,
 )
@@ -67,13 +67,12 @@ from .sessions_view import (
 from .theme import (
     AMBER,
     APP_CSS,
-    ROUTINE_COLUMNS,
-    SESSION_COLUMNS,
     THEME,
-    _span_width,
 )
 
 # Session-table actions, hidden from the footer while the routines panel has focus.
+TITLE = "tuimux by Ersilia"  # on the sessions frame
+
 _SESSION_ACTIONS = {
     "menu",
     "window",
@@ -97,6 +96,7 @@ class Tuimux(
     SessionFilter,
     RoutinesPanel,
     RoutineActions,
+    Layout,
     App,
 ):
     """The tuimux dashboard: sessions across the tailnet, and your routines."""
@@ -104,26 +104,22 @@ class Tuimux(
     COMMAND_PALETTE_BINDING = "p"  # open the command palette with p (not ctrl+p)
     CSS = APP_CSS
 
-    # Footer order: enter (shown by SessionTable) space w n d f b x / j v o u c r a q
+    # The footer shows the few keys you need every time (after the table's own
+    # "enter"); ? lists them all. The rest of what you can do to a session or a
+    # computer is in its menu (space).
     BINDINGS = [
         Binding("space", "menu", "menu"),
-        Binding("w", "window", "new window"),
-        Binding("n", "rename", "rename"),
-        Binding("d", "detach", "detach"),
-        Binding("f", "fit", "fit size"),
-        Binding("b", "browse", "browse files"),
-        Binding("x", "close", "close"),
+        Binding("b", "browse", "files"),
         Binding("slash", "filter", "filter", key_display="/"),
-        Binding("j", "next_waiting", "next waiting"),
+        Binding("question_mark", "help", "all keys", key_display="?"),
         Binding("v", "panel", "panel"),
-        Binding("o", "orgview", "org fleet"),
-        Binding("u", "login", "set login"),
-        Binding("c", "console", "tailscale"),
-        Binding("r", "reload", "refresh"),
-        Binding("a", "awake", "keep-awake"),
+        Binding("j", "next_waiting", "next waiting"),
         Binding("q", "quit", "quit"),
-        # hidden alias: m also opens the menu (right is bound on SessionTable)
-        Binding("m", "menu", "menu", show=False),
+        Binding("n", "rename", show=False),
+        Binding("d", "detach", show=False),
+        Binding("x", "close", show=False),
+        Binding("o", "orgview", show=False),
+        Binding("r", "reload", show=False),
     ]
 
     def __init__(self):
@@ -151,6 +147,7 @@ class Tuimux(
         self._last_capacity = {}
         self._capacity_busy = set()
         self._table = None  # cached DataTable handle (avoids repeated DOM queries)
+        self._init_layout()
         # last paint, for cheap diffing: overall signature, per-row keys, cells
         self._last_sig = None
         self._last_keys = []
@@ -213,9 +210,24 @@ class Tuimux(
             and focused is self._rtable
         ):
             return False
+        if action == "to_panel":  # nowhere to go while the routines are hidden
+            return self._panel == "routines"
+        if action == "next_waiting":  # offered only while something waits
+            return any(m.get("state") == "waiting" for m in self.row_meta)
         if action == "filter_clear":  # escape only means something with a filter
             return bool(self._filter) or focused is not self._table
         return True
+
+    def action_to_panel(self, panel, across=False):
+        """Move the keyboard to the sessions, or to the routines.
+
+        `across`: an arrow key carried you over the edge, so land on the row
+        next to it (the first routine, the last session); otherwise each
+        table keeps the row you left it on."""
+        table = self._rtable if panel == "routines" else self._table
+        if across and table.row_count:
+            table.move_cursor(row=0 if panel == "routines" else table.row_count - 1)
+        table.focus()
 
     def on_descendant_focus(self, event):
         """Point the preview and the footer at the table you moved into."""
@@ -270,10 +282,10 @@ class Tuimux(
 
     def compose(self) -> ComposeResult:
         """Lay out the sessions table, the bottom panel and the footer."""
-        yield Header(show_clock=True)
         with Vertical(id="table-wrap") as w:
-            w.border_title = "tuimux by Ersilia"
+            w.border_title = TITLE
             yield SessionTable(
+                header_height=2,  # an empty line under the column headers
                 cursor_type="row",
                 zebra_stripes=False,
                 cursor_foreground_priority="renderable",
@@ -286,6 +298,7 @@ class Tuimux(
         with Vertical(id="routines-wrap") as w:
             w.border_title = "routines"
             yield RoutineTable(
+                header_height=2,
                 cursor_type="row",
                 zebra_stripes=False,
                 cursor_foreground_priority="renderable",
@@ -319,13 +332,10 @@ class Tuimux(
             )
         self.register_theme(THEME)
         self.theme = THEME.name
-        t = self._table = self.query_one(SessionTable)
-        for key, col, w in SESSION_COLUMNS:
-            t.add_column(col, key=key, width=w)
-        t.focus()
-        r = self._rtable = self.query_one(RoutineTable)
-        for key, col, spans in ROUTINE_COLUMNS:
-            r.add_column(col, key=key, width=_span_width(spans))
+        # both tables get their columns at the first paint, fitted to the window
+        self._table = self.query_one(SessionTable)
+        self._table.focus()
+        self._rtable = self.query_one(RoutineTable)
         self._load_routines()
         self._preview = self.query_one("#preview", Static)
         self._set_preview_idle()
@@ -339,6 +349,7 @@ class Tuimux(
         self.set_interval(0.5, self._tick_anim)
         # Start due routines (also run as each host's probe lands, see _got).
         self.set_interval(30, self._tick_routines)
+        self.set_interval(1, self._set_title)  # the clock on the frame
 
     def _tick_anim(self):
         self._tick += 1
@@ -349,9 +360,20 @@ class Tuimux(
         login = _run(["__login"], timeout=HOSTS_TIMEOUT).stdout.strip()
         login = login or os.environ.get("USER", "")
         term = os.environ.get("TERM_PROGRAM", "terminal").lower()
-        self.call_from_thread(
-            setattr, self, "sub_title", f"{login} · {term}" if login else term
+        self.call_from_thread(self._set_title, f"{login} · {term}" if login else term)
+
+    def _set_title(self, who=None):
+        # who you are, the terminal in use and the time, beside the name on the
+        # frame (the clock ticks: called every second with nothing new to say)
+        if who is not None:
+            self.sub_title = who
+        # the name stays bold; who and when sit quietly after it
+        rest = "".join(
+            f"  ·  {p}" for p in (self.sub_title, time.strftime("%H:%M:%S")) if p
         )
+        title = f"{TITLE}[not bold dim]{rest}[/]"
+        # the frame is on the dashboard's own screen, whatever dialog is up
+        self.screen_stack[0].query_one("#table-wrap").border_title = title
 
     @work(thread=True)
     def _load_status_note(self):
@@ -436,7 +458,12 @@ class Tuimux(
         #      (no clear, no cursor reset, no flicker)
         #   3. rows added/removed/moved   → rebuild once inside a batch
         rows = self._view()
-        cells_only = [cells for cells, _ in rows]
+        if self._fit(rows):
+            rows = self._view()  # some cells are written to their column's width
+        if self._cols is None:  # no size yet: the first layout paints
+            return
+        shown = self._col_idx
+        cells_only = [tuple(cells[i] for i in shown) for cells, _ in rows]
         sig = tuple(cells_only)
         if sig == self._last_sig:
             return
@@ -456,7 +483,11 @@ class Tuimux(
                 (sel["host"], sel.get("login", ""), sel["session"]) if sel else None
             )
             with self.batch_update():
-                t.clear()
+                if self._recolumn:
+                    self._recolumn = False
+                    self._set_columns(t, self._cols)
+                else:
+                    t.clear()
                 t.add_rows(tuple(self._cell(c) for c in cells) for cells in cells_only)
             if rows:
                 # keep the cursor on the same logical row, not the same index —

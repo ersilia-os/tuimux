@@ -20,7 +20,6 @@ from .theme import (
     AGENT,
     AMBER,
     MUTED,
-    SESSION_WIDTHS,
     _marker,
     _row,
 )
@@ -36,20 +35,26 @@ def _header_name(host, primary, marker_state, style):
     return (("    ↳ ", "dim"), (host, style.replace("bold ", "") or "dim"))
 
 
+def _offline_row(dead, hdr, lastseen, ident):
+    """A machine or device that's down: a hollow dot, and when it was last seen."""
+    return _row(
+        dead,
+        name=hdr("offline", "dim"),
+        state=(("offline", "dim italic"),),
+        # tailscale's own words can run on ("3m ago, tx 8736 rx 0")
+        folder=((f"last seen {lastseen.split(',')[0]}", "dim"),) if lastseen else (),
+        **ident,
+    )
+
+
 def _device_row(dead, hdr, status, lastseen, ident):
     """A phone or tablet: never SSH'd, so only whether it's online.
 
     A "device", not something you log into — calm gray (a computer that can't
     be reached is amber; a phone that can't be reached is just what a phone is)."""
     if status == "offline":
-        return _row(
-            dead,
-            name=hdr("offline", "dim"),
-            status=(("offline", "dim italic"),),
-            state=((lastseen, "dim"),) if lastseen else (),
-            **ident,
-        )
-    return _row(dead, name=hdr("device", "dim"), status=(("device", MUTED),), **ident)
+        return _offline_row(dead, hdr, lastseen, ident)
+    return _row(dead, name=hdr("device", "dim"), state=(("device", MUTED),), **ident)
 
 
 def _warn_row(dead, hdr, word, hint, ident):
@@ -57,7 +62,7 @@ def _warn_row(dead, hdr, word, hint, ident):
     return _row(
         dead,
         name=hdr("warn", f"bold {AMBER}"),
-        status=((word, AMBER),),
+        state=((word, AMBER),),
         folder=((hint, "dim"),),
         **ident,
     )
@@ -98,26 +103,25 @@ class SessionsView:
         """OPEN IN — where you can reach this session.
 
         If it's open as a tab on THIS Mac, say just that ("this window" /
-        "other window") and stop: you can jump to it, and the host-side attachment
-        is implied. Otherwise ("—", no local tab) report its attachment on the host
-        that runs it — "N clients" if something holds it (e.g. a teammate on a
-        shared box), else "detached". We never say "on host": for a local session
-        the host *is* this Mac, which only ever read as confusing."""
+        "another window") and stop: you can jump to it, and the host-side
+        attachment is implied. With no local tab, say who else holds it on the
+        host that runs it — "elsewhere (2 clients)", e.g. a teammate on a shared
+        box, or you from another computer — else "in background": running, with
+        no terminal on it. We never say "on host": for a local session the host
+        *is* this Mac, which only ever read as confusing."""
         if "this window" in locs:
             return [("this window", "")]
         if locs:
-            return [("other window", "dim")]
+            return [("another window", "dim")]
         n = s.get("nclients", 0)
         # No local tab, but a client may still hold it from elsewhere. Trust
         # attached too (a switch-client'd session can show attached with no
         # list-clients line); n only splits one client from many.
         if n > 1:
-            host = (f"{n} clients", "dim")
-        elif n == 1 or s.get("attached"):
-            host = ("1 client", "dim")
-        else:
-            host = ("detached", "dim")
-        return [("—", "dim"), (" · ", "dim"), host]
+            return [(f"elsewhere ({n} clients)", "dim")]
+        if n == 1 or s.get("attached"):
+            return [("elsewhere", "dim")]
+        return [("in background", "dim")]
 
     @staticmethod
     def _owner_cell(owner, primary):
@@ -194,6 +198,7 @@ class SessionsView:
         owner = h[5] if len(h) > 5 else ""
         mapping = h[6] if len(h) > 6 else ""
         accent = h[8] if len(h) > 8 else ""  # engine-computed color (may be "")
+        relay = h[11] if len(h) > 11 else ""  # reached through a relay: slow
         login = h[9] if len(h) > 9 else ""  # this row's SSH user
         # primary = the host's first/only login; extras (a multi-login host)
         # come as their own rows with primary False, drawn as light sub-headers.
@@ -238,7 +243,7 @@ class SessionsView:
             # not probed yet this refresh — neutral placeholder while we check
             checking = (("checking…", "dim italic"),)
             return shown, [
-                _row(machine, name=hdr("checking", "dim"), status=checking, **ident)
+                _row(machine, name=hdr("checking", "dim"), state=checking, **ident)
             ]
         if info.get("busy"):
             # SSH works, the host is just too loaded to answer in time.
@@ -247,9 +252,10 @@ class SessionsView:
             # online on the tailnet, but no working SSH login. Your own box →
             # Tailscale SSH probably isn't enabled there; a teammate's box → you
             # have no account/permission on it. The hint says which to fix.
-            hint = "tailscale up --ssh" if mine else "no account · press u"
+            hint = "tailscale up --ssh" if mine else "no account"
             return shown, [_warn_row(dead, hdr, "no ssh", hint, ident)]
-        rows = self._reachable_rows(machine, hdr, key, info, accent, is_local, ident)
+        link = "local" if is_local else "relay" if relay else "online"
+        rows = self._reachable_rows(machine, hdr, key, info, accent, link, ident)
         return shown, rows
 
     def _offline_rows(self, dead, hdr, key, lastseen, ident):
@@ -257,15 +263,7 @@ class SessionsView:
         # Down (asleep / off the network / shut down): a hollow dot + last
         # seen. Decided by tailscale status, not by a probe — offline hosts
         # aren't probed, so info stays None for them.
-        rows = [
-            _row(
-                dead,
-                name=hdr("offline", "dim"),
-                status=(("offline", "dim italic"),),
-                state=((lastseen, "dim"),) if lastseen else (),
-                **ident,
-            )
-        ]
+        rows = [_offline_row(dead, hdr, lastseen, ident)]
         # Its tmux sessions almost certainly aren't gone — just out of reach
         # until it's back. Show what was last running, dimmed, so you know
         # what's "paused" (truth only becomes knowable at reconnect; see
@@ -285,27 +283,34 @@ class SessionsView:
             )
         return rows
 
-    def _reachable_rows(self, machine, hdr, key, info, accent, is_local, ident):
-        """A machine you can use: its header, its sessions, and "＋ new session"."""
+    def _reachable_rows(self, machine, hdr, key, info, accent, link, ident):
+        """A machine you can use: its header, its sessions, and "＋ new session".
+
+        `link` is how it is reached: "local", "online", or "relay" (through a
+        Tailscale relay, so everything on it is slower)."""
         # reachable — the NAME carries the machine's colour (matching its tmux
-        # bar); the green dot says it's usable, so the STATUS word stays dim.
+        # bar); the green dot says it's usable, so the STATE word stays dim.
         host, login = key
         # remembered from the last run, not yet re-probed: same rows, dimmed
         stale = info.get("stale", False)
-        word = ("local" if is_local else "online", "dim")  # the green dot says it
-        awake_c = (("☕ awake", ""),) if info["awake"] else ()
+        word = ((link, "dim"),)  # the green dot says it
+        if link == "relay":
+            word = (("online", "dim"), (" · ", "dim"), ("relay", AMBER))
+        # a cup after the name: this computer is kept awake
+        name = hdr("checking", "dim") if stale else hdr("up", f"bold {accent}")
         if self._pending_for(host, login, None):
-            awake_c = ((_PENDING_LABEL["awake"], "dim italic"),)
+            name += ((f"  {_PENDING_LABEL['awake']}", "dim italic"),)
+        elif info["awake"]:
+            name += (("  ☕", ""),)
         # how big and how loaded the computer is (once per machine, when known)
         load = ()
         if machine["primary"] and not stale:
-            load = capacity.cell(self._capacity.get(host))
+            load = capacity.cell(self._capacity.get(host), self._widths["capacity"])
         rows = [
             _row(
-                machine,
-                name=hdr("checking", "dim") if stale else hdr("up", f"bold {accent}"),
-                status=(("checking…", "dim italic"),) if stale else (word,),
-                state=awake_c,
+                {**machine, "awake": bool(info["awake"])},
+                name=name,
+                state=(("checking…", "dim italic"),) if stale else word,
                 capacity=load,
                 **ident,
             )
@@ -387,8 +392,7 @@ class SessionsView:
             return p
         return None
 
-    @staticmethod
-    def _separator_row():
+    def _separator_row(self):
         """An inert, end-to-end divider between your devices and everyone else's
         (only ever shown under "o"). A thin rule across every column; not a real
         row you can act on (every action gates on action in (attach|new))."""
@@ -397,6 +401,6 @@ class SessionsView:
         meta = {"host": None, "login": "", "session": None, "action": "separator"}
         cells = {
             ("open_in" if key == "open" else key): (("─" * w, "dim"),)
-            for key, w in SESSION_WIDTHS.items()
+            for key, w in self._widths.items()
         }
         return _row(meta, **cells)
