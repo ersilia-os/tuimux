@@ -29,6 +29,19 @@ def known_panel(name):
 class Preview:
     """Mirrors the highlighted session's pane under the table (mixed into Tuimux)."""
 
+    def _init_preview(self):
+        """The state `Tuimux.__init__` sets up for the bottom panel."""
+        self._preview = None  # cached Static handle for the live-preview panel
+        # (host, session) currently mirrored in the preview, or None when the
+        # cursor isn't on a live session. Guards stale peeks and avoids re-peeking
+        # the same row on every re-render — only a real selection change re-kicks.
+        self._preview_key = None
+        # what the bottom panel shows — "preview", "routines" or "none" (v cycles)
+        self._panel = "preview"
+        self._peek_timer = None  # pending debounced preview capture
+        # (host, login, session) -> last pane capture, shown instantly on return
+        self._peek_cache = {}
+
     # ---- live preview ----
     # A panel under the table mirrors the highlighted session's pane — a glimpse
     # of what it's actually doing without attaching. It updates as you move the

@@ -44,6 +44,37 @@ def tailscale_note(state):
 class Fleet:
     """Keeps the hosts, probe results and terminal windows fresh (mixed into Tuimux)."""
 
+    def _init_fleet(self):
+        """The state `Tuimux.__init__` sets up for the fleet."""
+        self._hosts = []  # the fleet's rows (hosts.Host), from the last host scan
+        # host -> probe info, filled in incrementally as probes land
+        self._results = {}
+        # hosts with a probe currently in flight (avoid double-probing)
+        self._probing = set()
+        # (host, login) -> monotonic time of the last probe attempt, so a box that
+        # refused SSH is retried only every RECHECK instead of every refresh.
+        self._last_probe = {}
+        # host -> last-known-good session list, kept so an offline machine can
+        # still show what was running. Written only from a reachable probe;
+        # never cleared when a host drops off (in-memory only, lost on restart).
+        self._snap = {}
+        # host -> (monotonic_time, {name: "resumed"|"lost"}): transient verdicts
+        # shown briefly after a machine reconnects, then aged out (RECONCILE_TTL).
+        self._reconcile = {}
+        # host -> its CPU/RAM/GPU (capacity.parse), when each was last read, and
+        # the hosts being read right now
+        self._capacity = {}
+        self._last_capacity = {}
+        self._capacity_busy = set()
+        self._tailscale = "ok"  # or why Tailscale shows no tailnet
+        # terminal layout: [(win_index, tab_title)] and the window holding us
+        self._windows = []
+        self._self_win = None
+        self._win_index = None  # (windows, self_win, name → labels); see _window_index
+        self._last_input = 0.0  # monotonic time of the last keypress (idle debounce)
+        self._last_refresh = 0.0  # monotonic time of the last actual refresh
+        self._last_windows = 0.0  # monotonic time of the last window/tab scan
+
     # ---- data ----
     # Refresh is incremental and per-host. We fetch the host list, paint every
     # machine immediately (from cached results, or a "checking…" placeholder),

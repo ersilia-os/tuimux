@@ -35,6 +35,22 @@ ENDED_EVERY = 15
 class RoutinesPanel:
     """The routines panel's state, rendering and actions (mixed into Tuimux)."""
 
+    def _init_routines(self):
+        """The state `Tuimux.__init__` sets up for the routines."""
+        # routines: the registry, run state, names being launched right now, the
+        # registry's mtime (to pick up hand edits), and the panel's last paint
+        self._routines = []
+        self._rmeta = []  # per routines-table row: ("host", name) or ("routine", name)
+        self._rstate = {}
+        self._launching = set()
+        # name -> (monotonic time, reason) of a failed start, for the retry backoff
+        self._failed = {}
+        self._ended_asked = {}  # name -> when we last asked whether its run ended
+        self._claude_where = {}  # host -> where claude lives there ("" = not found)
+        self._routines_mtime = None
+        self._rtable = None
+        self._last_rsig = None
+
     # ---- routines ----
     # A second panel of Claude prompts you run on a schedule, each on one fixed
     # computer. The dashboard is the scheduler: while it's open (and on opening

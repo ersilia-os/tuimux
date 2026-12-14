@@ -101,68 +101,21 @@ class Tuimux(
     def __init__(self):
         super().__init__()
         self.row_meta = []
-        self._hosts = []  # the fleet's rows (hosts.Host), from the last host scan
-        # host -> probe info, filled in incrementally as probes land
-        self._results = {}
-        # hosts with a probe currently in flight (avoid double-probing)
-        self._probing = set()
-        # (host, login) -> monotonic time of the last probe attempt, so a box that
-        # refused SSH is retried only every RECHECK instead of every refresh.
-        self._last_probe = {}
-        # host -> last-known-good session list, kept so an offline machine can
-        # still show what was running. Written only from a reachable probe;
-        # never cleared when a host drops off (in-memory only, lost on restart).
-        self._snap = {}
-        # host -> (monotonic_time, {name: "resumed"|"lost"}): transient verdicts
-        # shown briefly after a machine reconnects, then aged out (RECONCILE_TTL).
-        self._reconcile = {}
-        # host -> its CPU/RAM/GPU (capacity.parse), when each was last read, and
-        # the hosts being read right now
-        self._capacity = {}
-        self._last_capacity = {}
-        self._capacity_busy = set()
         self._table = None  # cached DataTable handle (avoids repeated DOM queries)
+        # each panel keeps its own state (fleet.py, layout.py, preview.py, …)
+        self._init_fleet()
         self._init_layout()
+        self._init_preview()
+        self._init_routines()
         # last paint, for cheap diffing: overall signature, per-row keys, cells
         self._last_sig = None
         self._last_keys = []
         self._last_cells = []
         self._render_pending = False  # a coalesced render is already scheduled
-        # terminal layout: [(win_index, tab_title)] and the window holding us
-        self._windows = []
-        self._self_win = None
-        self._win_index = None  # (windows, self_win, name → labels); see _window_index
-        self._last_input = 0.0  # monotonic time of the last keypress (idle debounce)
-        self._last_refresh = 0.0  # monotonic time of the last actual refresh
-        self._last_windows = 0.0  # monotonic time of the last window/tab scan
-        self._peek_timer = None  # pending debounced preview capture
-        # (host, login, session) -> last pane capture, shown instantly on return
-        self._peek_cache = {}
         # (host, login, session|None) -> (kind, new_name, monotonic start) for an
         # action in flight; the row shows it until a later probe lands.
         self._pending = {}
-        # routines: the registry, run state, names being launched right now, the
-        # registry's mtime (to pick up hand edits), and the panel's last paint
-        self._routines = []
-        self._rmeta = []  # per routines-table row: ("host", name) or ("routine", name)
-        self._rstate = {}
-        self._launching = set()
-        # name -> (monotonic time, reason) of a failed start, for the retry backoff
-        self._failed = {}
-        self._ended_asked = {}  # name -> when we last asked whether its run ended
-        self._claude_where = {}  # host -> where claude lives there ("" = not found)
-        self._routines_mtime = None
-        self._rtable = None
-        self._last_rsig = None
-        self._preview = None  # cached Static handle for the live-preview panel
-        # (host, session) currently mirrored in the preview, or None when the
-        # cursor isn't on a live session. Guards stale peeks and avoids re-peeking
-        # the same row on every re-render — only a real selection change re-kicks.
-        self._preview_key = None
-        # what the bottom panel shows — "preview", "routines" or "none" (v cycles)
-        self._panel = "preview"
         self._status_note = ""  # autostart / mouse state for the sessions border
-        self._tailscale = "ok"  # or why Tailscale shows no tailnet (fleet.py)
         # "mine" = your own machines + hosts you've mapped; "org" = whole tailnet
         # fleet (every owner). o toggles it; session-only, not persisted.
         self._scope = "mine"
