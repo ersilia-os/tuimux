@@ -5,7 +5,7 @@ from datetime import datetime
 
 from rich.text import Text
 
-from . import routines
+from . import routines, schedule
 from .fmt import (
     _ago,
     _took,
@@ -27,7 +27,7 @@ def _routine_detail(r, entry=None, failed="", now=None):
     now = now or time.time()
     entry = entry or {}
     body = Text(no_wrap=True, overflow="ellipsis")
-    body.append(f"{routines.describe(r['schedule'])}  ·  {r['folder']}  ·  ", "dim")
+    body.append(f"{schedule.describe(r['schedule'])}  ·  {r['folder']}  ·  ", "dim")
     body.append(
         "  ↵  ".join(ln.strip() for ln in r["prompt"].splitlines() if ln.strip())
     )

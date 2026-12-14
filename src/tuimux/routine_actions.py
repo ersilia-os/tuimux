@@ -7,13 +7,9 @@ from textual import work
 from . import routines
 from .hosts import _ENV, host_read
 from .routine_cells import _routine_options
+from .routine_form import RoutineForm, edit_in_editor
 from .routines import unattended
-from .screens import (
-    Confirm,
-    Menu,
-    RoutineForm,
-    edit_in_editor,
-)
+from .screens import Confirm, Menu
 
 
 class RoutineActions:

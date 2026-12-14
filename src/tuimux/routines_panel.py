@@ -11,7 +11,7 @@ from textual.widgets import (
     Static,
 )
 
-from . import routines
+from . import routines, schedule
 from .fmt import (
     _when,
 )
@@ -101,11 +101,11 @@ class RoutinesPanel:
         """Everything a routine's row shows, worked out once (starts nothing)."""
         _, info, sess = self._routine_info(r)
         try:
-            sched = routines.parse(r["schedule"])
+            sched = schedule.parse(r["schedule"])
         except ValueError:
             sched = None
         entry = self._rstate.get(r["name"]) or routines.new_entry(now)
-        due = bool(sched) and routines.is_due(sched, routines.base_time(entry), now)
+        due = bool(sched) and schedule.is_due(sched, routines.base_time(entry), now)
         run = routines.current_run(entry)
         status = _routine_status(
             sched_ok=sched is not None,
@@ -147,12 +147,12 @@ class RoutinesPanel:
             nxt = ("now", "bold")
         else:
             nowdt = datetime.fromtimestamp(now)
-            t = routines.next_slot(sched, nowdt, routines.base_time(entry))
+            t = schedule.next_slot(sched, nowdt, routines.base_time(entry))
             soon = (t - nowdt).total_seconds() < 3600
             nxt = (_when(t), "" if soon else "dim")
         return (
             (("  ", ""), (r["name"], "" if r["enabled"] else "dim")),
-            ((routines.short(r["schedule"]), "dim"),),
+            ((schedule.short(r["schedule"]), "dim"),),
             ((word, style),),
             (nxt,),
             # one style for both: the mode is a fact about the routine, not a state
@@ -277,11 +277,11 @@ class RoutinesPanel:
             if failed and time.monotonic() - failed[0] < ROUTINE_RETRY:
                 continue
             try:
-                sched = routines.parse(r["schedule"])
+                sched = schedule.parse(r["schedule"])
             except ValueError:
                 continue
             entry = self._rstate.get(r["name"])
-            if not entry or not routines.is_due(sched, routines.base_time(entry), now):
+            if not entry or not schedule.is_due(sched, routines.base_time(entry), now):
                 continue
             login, info, sess = self._routine_info(r)
             # Only on a fresh answer from its computer (not the startup snapshot),
