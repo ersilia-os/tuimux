@@ -159,7 +159,8 @@ class RoutinesPanel:
             ((routines.short(r["schedule"]), "dim"),),
             ((word, style),),
             (nxt,),
-            (("unattended", "") if _unattended(r) else ("interactive", "dim"),),
+            # one style for both: the mode is a fact about the routine, not a state
+            (("unattended" if _unattended(r) else "interactive", "dim"),),
         )
 
     def _host_state(self, host):
