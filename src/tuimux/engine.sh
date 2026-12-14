@@ -195,6 +195,17 @@ ts_status() {
   [ -n "${_EOS_TS_STATUS+x}" ] && { printf '%s' "$_EOS_TS_STATUS"; return; }
   tailscale status 2>/dev/null
 }
+# Whether Tailscale can show us the tailnet: "ok", or why not ("logged out":
+# never signed in, or its key expired; "stopped"; "missing"). The dashboard
+# asks when it sees no computer but this one, to say why.
+ts_state() {
+  have tailscale || { echo missing; return; }
+  case "$(tailscale status 2>&1 | head -n 1)" in
+    "Logged out."*)            echo "logged out" ;;
+    "Tailscale is stopped."*)  echo stopped ;;
+    *)                         echo ok ;;
+  esac
+}
 ts_ip() {
   [ -n "${_EOS_TS_IP+x}" ] && { printf '%s' "$_EOS_TS_IP"; return; }
   tailscale ip -4 2>/dev/null | head -1
@@ -2229,6 +2240,7 @@ case "${1:-}" in
   __windows     ) list_windows ;;
   __selfwin     ) self_winid ;;
   __autoname    ) docker_name ;;
+  __tailscale   ) ts_state ;;
   __settings    ) printf 'autostart=%s\nmouse=%s\n' "$(autostart_state)" "$(mouse_state)" ;;
   __firstrun    ) first_run_setup ;;
   __console     ) open_console ;;

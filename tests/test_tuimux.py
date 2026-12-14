@@ -1494,6 +1494,23 @@ def _engine_eval(call, env=None, scope=None):
     ).stdout
 
 
+def test_tailscale_state_says_why_the_tailnet_is_empty():
+    def state(first_line):
+        stub = f"tailscale(){{ echo '{first_line}'; }}; "
+        script = f"source {hostmod.ENGINE} __login >/dev/null 2>&1; {stub} ts_state"
+        env = {**os.environ, "TUIMUX_CONFIG": "/dev/null"}
+        return subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    assert state("Logged out.") == "logged out"  # also once its key has expired
+    assert state("Tailscale is stopped.") == "stopped"
+    assert state("100.0.0.1  mybox  me@  linux  -") == "ok"
+    assert "tailscale up" in app.tailscale_note("logged out")
+    assert app.tailscale_note("ok") == ""
+    assert app.Tuimux()._tailscale == "ok"  # nothing is said until it's known
+
+
 def _engine_out(args, env=None):
     e = {**os.environ, "TUIMUX_CONFIG": "/dev/null"}
     e.pop("TUIMUX_LOGINS", None)

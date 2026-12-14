@@ -73,6 +73,28 @@ from .theme import (
 # Session-table actions, hidden from the footer while the routines panel has focus.
 TITLE = "tuimux by Ersilia"  # on the sessions frame
 
+
+def tailscale_note(state):
+    """What the sessions frame says when Tailscale shows no tailnet.
+
+    Parameters
+    ----------
+    state : str
+        The engine's ``__tailscale`` answer: "ok", "logged out", "stopped"
+        or "missing".
+
+    Returns
+    -------
+    str
+        The warning and how to fix it; empty when all is well.
+    """
+    return {
+        "logged out": "Tailscale is logged out: run tailscale up",
+        "stopped": "Tailscale is stopped: run tailscale up",
+        "missing": "Tailscale is not installed",
+    }.get(state, "")
+
+
 _SESSION_ACTIONS = {
     "menu",
     "window",
@@ -187,6 +209,7 @@ class Tuimux(
         # what the bottom panel shows — "preview", "routines" or "none" (v cycles)
         self._panel = "preview"
         self._status_note = ""  # autostart / mouse state for the sessions border
+        self._tailscale = "ok"  # or why Tailscale shows no tailnet (fleet.py)
         # "mine" = your own machines + hosts you've mapped; "org" = whole tailnet
         # fleet (every owner). o toggles it; session-only, not persisted.
         self._scope = "mine"
@@ -408,6 +431,10 @@ class Tuimux(
         if pending is None:
             pending = self._pending_routines(time.time())
         note = self._status_note
+        why = tailscale_note(self._tailscale)
+        if why:  # the other computers are missing for a reason you can fix
+            warn = f"[bold {AMBER}]{why}[/]"
+            note = f"{warn}  ·  {note}" if note else warn
         if pending and self._panel != "routines":
             # blink only when Claude is stuck on a question (as the row does)
             style = f"blink bold {AMBER}" if "to answer" in pending else f"bold {AMBER}"
