@@ -9,7 +9,7 @@ from datetime import datetime
 from rich.text import Text
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (
     Checkbox,
@@ -203,9 +203,14 @@ class Help(ModalScreen[None]):
                 body.append(f"  {key:<{width}}", f"bold {STEEL}")
                 body.append(f"   {what}\n", "dim")
         body.rstrip()
-        with Vertical(id="help"):
+        # a scrolling box, in focus: the arrows reach the end in a small window
+        with VerticalScroll(id="help"):
             yield Label(Text(f"{self.title_text}\n", "bold"))
             yield Label(body)
+
+    def on_mount(self):
+        """Take the focus, so the arrow keys scroll the list."""
+        self.query_one("#help").focus()
 
     def action_close(self):
         """Close the help."""

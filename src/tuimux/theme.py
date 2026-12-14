@@ -29,47 +29,136 @@ THEME = Theme(
 # the widest realistic content in each column so the table reads as evenly
 # distributed (and the separator rule lines up):
 #   NAME    dot + hostname; longest real name ~23, sub-login rows a bit more
-#   STATUS  fixed words; longest is "checking…" (9)
-#   STATE   session state / "☕ awake" / last-seen ("2h ago")
+#   STATE   a computer's ("local", "online · relay", "offline", "no ssh") or
+#           a session's ("running…", "waiting", "idle")
 #   UPTIME  values are tiny ("2d"); the header sets the floor
 #   FOLDER  a short basename on session rows, doubling as the machine hint
-#           ("tailscale up --ssh", "no account · press u")
+#           ("tailscale up --ssh", "no account", "last seen 2h ago")
 #   TABS    "N  <active-cmd>"
 #   OPEN IN longest is "lost — not restored" (19)
 #   OWNER   "miquel@" / "tag:dev"        SSH USER  "mduranfrigola"
 #   CPU · RAM · GPU  machine header rows only: how big and how busy each is,
 #           "64c 92% · 512G 6% · 4×A6000 2 free" (capacity.py)
+# key, header, the width it would like, the least it can do with
 SESSION_COLUMNS = (
-    ("name", "NAME", 26),
-    ("status", "STATUS", 9),
-    ("state", "STATE", 10),  # fits the animated "running…"
-    ("uptime", "UPTIME", 6),
-    ("folder", "FOLDER", 20),
-    ("tabs", "TABS", 13),
-    ("open", "OPEN IN", 20),
-    ("owner", "OWNER", 10),
-    ("user", "SSH USER", 14),
-    ("capacity", "CPU · RAM · GPU", 34),
+    ("name", "NAME", 26, 22),
+    ("state", "STATE", 14, 14),  # fits "online · relay" and the animated "running…"
+    ("uptime", "UPTIME", 6, 6),
+    ("folder", "FOLDER", 22, 14),
+    ("tabs", "TABS", 13, 13),
+    ("open", "OPEN IN", 20, 20),
+    ("owner", "OWNER", 10, 10),
+    ("user", "SSH USER", 14, 14),
+    ("capacity", "CPU · RAM · GPU", 34, 18),
 )
-# column key → width
-SESSION_WIDTHS = {key: width for key, _, width in SESSION_COLUMNS}
+# column key → the width it would like
+SESSION_WIDTHS = {key: width for key, _, width, _ in SESSION_COLUMNS}
+# In a window too narrow for every column at its width, these give way one by
+# one until the rest fits: a column is squeezed to its least width, or goes.
+# NAME, STATE and FOLDER always stay; CPU · RAM · GPU is the last to go.
+_GIVE_WAY = (
+    ("squeeze", "folder"),
+    ("squeeze", "name"),
+    ("drop", "user"),
+    ("drop", "owner"),
+    ("drop", "uptime"),
+    ("squeeze", "capacity"),  # the GPU's model, then the GPU, is left out
+    ("drop", "tabs"),
+    ("drop", "open"),
+    ("drop", "capacity"),
+)
+# Room to spare is handed out in this order, each column up to the width given:
+# first what was squeezed gets its width back, a little each so that no column
+# stays starved beside a roomy one, then FOLDER and NAME grow.
+_GROW = (
+    ("folder", 18),
+    ("capacity", 28),  # room for the GPU again, without its model
+    ("folder", 22),
+    ("name", 26),
+    ("capacity", 34),
+    ("folder", 44),
+    ("name", 34),
+)
 
 
-def _span_width(keys):
-    """The width of a column that spans these sessions columns exactly (each
-    DataTable cell has 1 column of padding on both sides)."""
-    return sum(SESSION_WIDTHS[k] for k in keys) + 2 * (len(keys) - 1)
+def fit_columns(width, owner=True, user=True):
+    """The sessions columns that fit a window, and their widths.
+
+    Parameters
+    ----------
+    width : int
+        The table's width in characters.
+    owner, user : bool
+        Whether OWNER and SSH USER are worth a column (they aren't while every
+        row would say the same).
+
+    Returns
+    -------
+    tuple of tuple
+        ``(key, header, width)`` per column shown, in display order. Each
+        takes its width plus two characters of padding.
+    """
+    skip = {k for k, on in (("owner", owner), ("user", user)) if not on}
+    least = {key: low for key, _, _, low in SESSION_COLUMNS}
+    widths = {key: w for key, _, w, _ in SESSION_COLUMNS if key not in skip}
+
+    def taken():
+        return sum(w + 2 for w in widths.values())
+
+    for how, key in _GIVE_WAY:
+        if taken() <= width:
+            break
+        if key in widths and how == "squeeze":
+            widths[key] = least[key]
+        else:
+            widths.pop(key, None)
+    spare = max(0, width - taken())
+    for key, top in _GROW:
+        if key in widths and spare > 0:
+            more = max(0, min(spare, top - widths[key]))
+            widths[key] += more
+            spare -= more
+    return tuple((k, h, widths[k]) for k, h, _, _ in SESSION_COLUMNS if k in widths)
 
 
 # The routines table's columns, each spanning whole sessions columns, so every
 # routines column starts exactly where a sessions column does.
 ROUTINE_COLUMNS = (
     ("name", "ROUTINE", ("name",)),
-    ("schedule", "SCHEDULE", ("status", "state")),
-    ("status", "THIS RUN", ("uptime", "folder")),
+    ("schedule", "SCHEDULE", ("state", "uptime")),
+    ("status", "THIS RUN", ("folder",)),
     ("next", "NEXT", ("tabs", "open")),
     ("mode", "MODE", ("owner", "user", "capacity")),
 )
+
+
+def routine_columns(session_columns):
+    """The routines columns that go with a sessions layout.
+
+    Parameters
+    ----------
+    session_columns : tuple of tuple
+        What `fit_columns` returned.
+
+    Returns
+    -------
+    tuple of tuple
+        ``(key, header, width)``: each as wide as the sessions columns it
+        spans. A column whose sessions columns are all gone goes too, but
+        NEXT first takes the place of MODE, or else of SCHEDULE: when a
+        routine runs next matters more than either.
+    """
+    widths = {key: width for key, _, width in session_columns}
+    out = []
+    for key, header, spans in ROUTINE_COLUMNS:
+        seen = [widths[k] for k in spans if k in widths]
+        if seen:
+            out.append((key, header, sum(seen) + 2 * (len(seen) - 1)))
+    keys = [key for key, _, _ in out]
+    if "next" not in keys:
+        gives = "mode" if "mode" in keys else "schedule"
+        out = [("next", "NEXT", w) if k == gives else (k, h, w) for k, h, w in out]
+    return tuple(out)
 
 
 # Colour convention, the same in both panels (keep to it when adding styles):
@@ -133,7 +222,6 @@ _PENDING_LABEL = {
 # columns you name and leaving the rest empty — keeps _view readable.
 _COLS = (
     "name",
-    "status",
     "state",
     "uptime",
     "folder",
@@ -162,7 +250,7 @@ APP_CSS = """
         border-title-align: left;
         border-subtitle-color: $text-muted;
         border-subtitle-align: right;
-        padding: 1 2 0 2;
+        padding: 0 2 0 2;
         margin: 0 2 1 2;
     }
     #table-wrap { height: 3fr; margin: 1 2 1 2; }

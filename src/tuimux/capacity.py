@@ -148,13 +148,16 @@ def _gpu_part(cap, short=False):
     return (f"{name} {round(busy[0] * 100)}%", _style(busy[0] >= _FULL))
 
 
-def cell(cap):
+def cell(cap, width=_WIDTH):
     """The CPU · RAM · GPU cell for one computer's header row.
 
     Parameters
     ----------
     cap : dict or None
         A computer's capacity, from `parse`.
+    width : int
+        The column's width: a GPU's model, then the GPU itself, is left out
+        of a cell that would not fit.
 
     Returns
     -------
@@ -165,11 +168,9 @@ def cell(cap):
     """
     if not cap:
         return ()
-    for short in (False, True):
-        parts = [
-            p for p in (_cpu_part(cap), _ram_part(cap), _gpu_part(cap, short)) if p
-        ]
-        if sum(len(t) for t, _ in parts) + len(_SEP[0]) * (len(parts) - 1) <= _WIDTH:
+    for gpu in (_gpu_part(cap, False), _gpu_part(cap, True), None):
+        parts = [p for p in (_cpu_part(cap), _ram_part(cap), gpu) if p]
+        if sum(len(t) for t, _ in parts) + len(_SEP[0]) * (len(parts) - 1) <= width:
             break
     out = []
     for part in parts:

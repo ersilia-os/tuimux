@@ -537,7 +537,9 @@ true'
 
 # ----- machine-readable backend for the Textual UI ---------------------------
 # List (machine, login) rows, tab-separated:
-#   host \t islocal \t status \t lastseen \t kind \t owner \t mapping \t probe \t color \t login \t primary
+#   host \t islocal \t status \t lastseen \t kind \t owner \t mapping \t probe \t color \t login \t primary \t relay
+#   relay   the Tailscale relay an online host is reached through (e.g. "par"),
+#           empty for a direct link: a relayed computer is a slow one
 #   kind    "compute" (we SSH into it) or "consumer" (phone/tablet — status only)
 #   owner   tailnet owner login handle (e.g. "miquel"); the UI shows it as
 #           "miquel@". For the org-fleet view + the OWNER column.
@@ -629,8 +631,9 @@ hosts_data() {
       for (i = 1; i <= nlog; i++) {
         lg = arr[i]; if (lg == "") continue
         mapping = (h in LG) ? lg : ""
-        printf "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\n", \
-          h, islocal, status, seen, kind, ownshort, mapping, probe, color, lg, (i==1 ? 1 : 0)
+        printf "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n", \
+          h, islocal, status, seen, kind, ownshort, mapping, probe, color, lg, (i==1 ? 1 : 0), \
+          (status == "online" && (h in RELAY)) ? RELAY[h] : ""
       }
     }
     BEGIN {
@@ -640,6 +643,8 @@ hosts_data() {
       for (i=1; i<=m; i++) {
         c = split(S[i], f, /[ \t]+/)
         if (c >= 4) { o = f[3]; sub(/@$/, "", o); OWN[f[2]] = o; OS[f[2]] = tolower(f[4]) }
+        # "active; relay "par", tx …": reached through a relay, not directly
+        if (c >= 4 && match(S[i], /relay "[^"]+"/)) RELAY[f[2]] = substr(S[i], RSTART + 7, RLENGTH - 8)
       }
       # host -> real tag (tag:dev …) for tagged devices, from tag_labels
       mt = split(ENVIRON["_EOS_TS_TAGS"], TL, "\n")

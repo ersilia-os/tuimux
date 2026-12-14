@@ -204,6 +204,8 @@ class RoutinesPanel:
         # behind a dialog: nothing to paint
         if t is None or t.parent is None or self._modal_open():
             return
+        if self._cols is None:  # the window has no size yet
+            return
         now = time.time()
         pending = self._pending_routines(now)
         self._refresh_badge(pending)
@@ -216,6 +218,8 @@ class RoutinesPanel:
             for r in group:
                 rows.append(self._routine_row(r, now))
                 meta.append(("routine", r["name"]))
+        shown = self._rcol_idx  # the columns the window has room for
+        rows = [tuple(cells[i] for i in shown) for cells in rows]
         sig = tuple(rows)
         old_meta = self._rmeta
         self._rmeta = meta
@@ -232,7 +236,11 @@ class RoutinesPanel:
                     if cell != self._last_rsig[i][c]:
                         t.update_cell_at(Coordinate(i, c), self._cell(cell))
         else:
-            t.clear()
+            if self._rrecolumn:
+                self._rrecolumn = False
+                self._set_columns(t, self._rcols)
+            else:
+                t.clear()
             t.add_rows(tuple(self._cell(c) for c in cells) for cells in rows)
             if rows:
                 t.move_cursor(row=_keep_cursor(old_meta, meta, prev))

@@ -321,8 +321,9 @@ def fetch_hosts(scope="mine"):
     -------
     list of tuple
         One row per (machine, login): name, is_local, status, last seen, kind,
-        owner, mapping, probe, colour, login and primary. Your own machines come
-        first, phones and tablets last.
+        owner, mapping, probe, colour, login, primary and relay (the Tailscale
+        relay it is reached through, empty for a direct link). Your own
+        machines come first, phones and tablets last.
     """
     args = ["__hosts", "org"] if scope == "org" else ["__hosts"]
     res = []
@@ -347,6 +348,7 @@ def fetch_hosts(scope="mine"):
         # 1 for the host's first/only login (full header), 0 for extra logins
         # (drawn as a sub-row). Default 1 for older engine output.
         primary = parts[10].strip() != "0" if len(parts) > 10 else True
+        relay = parts[11].strip() if len(parts) > 11 else ""
         res.append(
             (
                 name,
@@ -360,6 +362,7 @@ def fetch_hosts(scope="mine"):
                 color,
                 login,
                 primary,
+                relay,
             )
         )
     # Order: your own machines first (so the fleet view still opens on you), then
