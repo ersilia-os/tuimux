@@ -204,16 +204,16 @@ def test_unresolvable_host_is_reached_by_its_tailscale_ip():
     assert _engine_eval(fine + "ssh_host_opts herbert") == ""
 
 
-def test_each_persistent_shell_gets_its_hosts_ssh_options():
-    orig_pool, orig_script = hostmod._POOL, hostmod._script
-    hostmod._POOL = None
-    hostmod._script = lambda kind, *a: f"-o Kind={kind} -o For={a[0]}"
+def test_each_persistent_shell_gets_its_hosts_ssh_options(monkeypatch):
+    monkeypatch.setattr(hostmod, "_POOL", None)
+    monkeypatch.setattr(
+        hostmod, "_script", lambda kind, *a: f"-o Kind={kind} -o For={a[0]}"
+    )
     try:
         argv = hostmod._pool().get("box", "u").argv
         assert "For=box" in argv and argv[-2:] == ["u@box", "sh"]
     finally:
         hostmod._pool().close_all()
-        hostmod._POOL, hostmod._script = orig_pool, orig_script
 
 
 @contextlib.contextmanager
@@ -286,7 +286,7 @@ def test_pool_reuses_shells_and_stops_after_close():
     assert a.run("echo 1", 5) == (None, "")  # nor can a shell handed out before
 
 
-def test_dashboard_settings_come_from_the_config_file_too():
+def test_dashboard_settings_come_from_the_config_file_too(monkeypatch):
     with tempfile.TemporaryDirectory() as d:
         cfg = os.path.join(d, "config")
         with open(cfg, "w") as f:
@@ -304,29 +304,21 @@ def test_dashboard_settings_come_from_the_config_file_too():
             "TUIMUX_QUIET": "2.5",
         }
         assert hostmod._read_config(os.path.join(d, "missing")) == {}
-    orig = hostmod._CONFIG
-    hostmod._CONFIG = {"TUIMUX_REFRESH": "7"}
-    try:
-        assert hostmod._setting("TUIMUX_REFRESH", "3") == "7"  # from the file
-        os.environ["TUIMUX_REFRESH"] = "9"
-        assert hostmod._setting("TUIMUX_REFRESH", "3") == "9"  # env wins
-        del os.environ["TUIMUX_REFRESH"]
-        assert hostmod._setting("TUIMUX_QUIET", "1.2") == "1.2"  # default
-    finally:
-        hostmod._CONFIG = orig
-        os.environ.pop("TUIMUX_REFRESH", None)
+    monkeypatch.setattr(hostmod, "_CONFIG", {"TUIMUX_REFRESH": "7"})
+    monkeypatch.delenv("TUIMUX_REFRESH", raising=False)
+    assert hostmod._setting("TUIMUX_REFRESH", "3") == "7"  # from the file
+    monkeypatch.setenv("TUIMUX_REFRESH", "9")
+    assert hostmod._setting("TUIMUX_REFRESH", "3") == "9"  # env wins
+    assert hostmod._setting("TUIMUX_QUIET", "1.2") == "1.2"  # default
 
 
-def test_quitting_closes_the_ssh_shells():
+def test_quitting_closes_the_ssh_shells(monkeypatch):
     # the pool is created lazily inside hosts, so the app must read it live
     closed = []
-    orig_pool, orig_save = hostmod._POOL, app.save_snapshot
-    hostmod._POOL = SimpleNamespace(close_all=lambda: closed.append(True))
-    app.save_snapshot = lambda *a: None
-    try:
-        app.Tuimux().on_unmount()
-    finally:
-        hostmod._POOL, app.save_snapshot = orig_pool, orig_save
+    pool = SimpleNamespace(close_all=lambda: closed.append(True))
+    monkeypatch.setattr(hostmod, "_POOL", pool)
+    monkeypatch.setattr(app, "save_snapshot", lambda *a: None)
+    app.Tuimux().on_unmount()
     assert closed == [True]
 
 

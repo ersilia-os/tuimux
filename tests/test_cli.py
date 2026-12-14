@@ -1,12 +1,12 @@
 """The command line: `tuimux` itself and the engine's subcommands."""
 
-import contextlib
 import os
 import re
 import subprocess
 import tempfile
 from types import SimpleNamespace
 
+import pytest
 from helpers import _autostart
 
 from tuimux import app, cli
@@ -416,53 +416,35 @@ def _term_spawn_marker_case(platform, marked):
         assert os.path.exists(mark) is marked
 
 
-@contextlib.contextmanager
-def _patched_run(tmux):
-    """Stub Tuimux + $TMUX so run() can be exercised offline. Yields `launched`:
-    whether the dashboard was actually started in-process."""
+def _dashboard_launches(monkeypatch, tmux):
+    """Stand in for the dashboard and $TMUX so run() can be exercised offline.
+    Returns `launched`: filled when the dashboard is started in-process."""
     launched = []
-    orig_tuimux = app.Tuimux
-    had_tmux = "TMUX" in os.environ
-    prev_tmux = os.environ.get("TMUX")
-    app.Tuimux = lambda: SimpleNamespace(run=lambda: launched.append(True))
+    stand_in = SimpleNamespace(run=lambda: launched.append(True))
+    monkeypatch.setattr(app, "Tuimux", lambda: stand_in)
     if tmux is None:
-        os.environ.pop("TMUX", None)
+        monkeypatch.delenv("TMUX", raising=False)
     else:
-        os.environ["TMUX"] = tmux
-    try:
-        yield launched
-    finally:
-        app.Tuimux = orig_tuimux
-        if had_tmux:
-            os.environ["TMUX"] = prev_tmux
-        else:
-            os.environ.pop("TMUX", None)
+        monkeypatch.setenv("TMUX", tmux)
+    return launched
 
 
-def test_run_inside_tmux_refuses_and_recommends_detach():
-    with _patched_run(tmux="/tmp/tmux-501/default,9,0") as launched:
-        try:
-            app.run()
-        except SystemExit as e:
-            msg = str(e)
-        else:
-            raise AssertionError("expected SystemExit when run inside tmux")
-    assert launched == []  # never opens a dashboard nested in the session
-    assert "tuimux detach" in msg  # the one recommended way out
-
-
-def test_run_outside_tmux_launches_dashboard():
-    with _patched_run(tmux=None) as launched:
+def test_run_inside_tmux_refuses_and_recommends_detach(monkeypatch):
+    launched = _dashboard_launches(monkeypatch, "/tmp/tmux-501/default,9,0")
+    with pytest.raises(SystemExit) as e:
         app.run()
+    assert launched == []  # never opens a dashboard nested in the session
+    assert "tuimux detach" in str(e.value)  # the one recommended way out
+
+
+def test_run_outside_tmux_launches_dashboard(monkeypatch):
+    launched = _dashboard_launches(monkeypatch, None)
+    app.run()
     assert launched == [True]
 
 
 def test_old_python_gets_a_plain_message_not_a_traceback():
-
     cli._require_python((3, 11, 0))  # new enough: no-op
-    try:
+    with pytest.raises(SystemExit) as e:
         cli._require_python((3, 10, 14))
-    except SystemExit as e:
-        assert "needs Python 3.11 or newer" in str(e) and "3.10" in str(e)
-    else:
-        raise AssertionError("3.10 should exit with a message")
+    assert "needs Python 3.11 or newer" in str(e.value) and "3.10" in str(e.value)

@@ -100,7 +100,7 @@ def test_capacity_has_its_own_column_on_a_reachable_header():
     assert _cell_text(_header(a._view(), "box")[col]) == ""
 
 
-def test_capacity_is_read_on_its_own_slower_cadence():
+def test_capacity_is_read_on_its_own_slower_cadence(monkeypatch):
     a = _app_with([])
     a._probe_one = lambda h, key: None
     a._render = lambda: None
@@ -113,12 +113,10 @@ def test_capacity_is_read_on_its_own_slower_cadence():
     assert read == [("box", "u")]
     asked = []
     a._request_render = lambda: None
-    orig = capacity.host_read
-    capacity.host_read = lambda *x: asked.append(x) or _LINUX_CAPACITY
-    try:
-        a._got_capacity("box", capacity.fetch("box", "u"))
-    finally:
-        capacity.host_read = orig
+    monkeypatch.setattr(
+        capacity, "host_read", lambda *x: asked.append(x) or _LINUX_CAPACITY
+    )
+    a._got_capacity("box", capacity.fetch("box", "u"))
     assert asked == [("capacity", "box", "u")] and a._capacity["box"]["cores"] == 16
     a._probing.clear()
     a._kick([_BOX])  # landed, but CAPACITY_EVERY hasn't passed

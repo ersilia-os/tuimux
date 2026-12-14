@@ -87,7 +87,7 @@ def test_session_menu_options():
     assert shown == ["open", "window", "rename", "detach", "fit", "close"]
 
 
-def test_v_cycles_the_bottom_panel_and_remembers_it():
+def test_v_cycles_the_bottom_panel_and_remembers_it(monkeypatch):
     a = app.Tuimux()
     a._preview = SimpleNamespace(display=True)
     wrap = SimpleNamespace(display=False)
@@ -98,15 +98,13 @@ def test_v_cycles_the_bottom_panel_and_remembers_it():
     a._sync_routine_detail = lambda: None
     a._sync_preview_target = lambda: None
     saved = []
-    orig = preview.save_snapshot
-    preview.save_snapshot = lambda path, hosts, snap, panel: saved.append(panel)
-    try:
-        seen = []
-        for _ in range(3):
-            a.action_panel()
-            seen.append((a._panel, a._preview.display, wrap.display, focused[-1]))
-    finally:
-        preview.save_snapshot = orig
+    monkeypatch.setattr(
+        preview, "save_snapshot", lambda path, hosts, snap, panel: saved.append(panel)
+    )
+    seen = []
+    for _ in range(3):
+        a.action_panel()
+        seen.append((a._panel, a._preview.display, wrap.display, focused[-1]))
     assert seen == [
         ("routines", False, True, "routines"),  # routines: cursor goes into it
         ("none", False, False, "sessions"),  # none: sessions get the full height
