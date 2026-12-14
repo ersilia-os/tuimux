@@ -232,14 +232,8 @@ def _probe_stdout(host, login):
     return f"OK\n{out}" if rc == 0 else "UNREACHABLE\n"
 
 
-def fetch_hosts(scope="mine"):
+def fetch_hosts():
     """List the tailnet's machines, as the engine sees them.
-
-    Parameters
-    ----------
-    scope : str
-        "mine" for your own machines plus any you've mapped a login for, "org"
-        for the whole tailnet.
 
     Returns
     -------
@@ -247,9 +241,8 @@ def fetch_hosts(scope="mine"):
         One row per (machine, login). Your own machines come first, phones
         and tablets last.
     """
-    args = ["__hosts", "org"] if scope == "org" else ["__hosts"]
     res = []
-    for ln in _run(args, timeout=HOSTS_TIMEOUT).stdout.splitlines():
+    for ln in _run(["__hosts"], timeout=HOSTS_TIMEOUT).stdout.splitlines():
         parts = ln.split("\t")
         if len(parts) < 2:
             continue

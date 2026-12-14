@@ -21,7 +21,6 @@ os.environ["TUIMUX_CONFIG"] = os.devnull
 # runner, they would override the stand-ins the tests set up.
 for _leak in (
     "TUIMUX_SELF_HOST",
-    "TUIMUX_SCOPE",
     "TUIMUX_HOSTS",
     "TUIMUX_LOGINS",
     "TUIMUX_SELF_WINID",

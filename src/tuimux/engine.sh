@@ -52,7 +52,6 @@ TUIMUX_SSH_TIMEOUT="${TUIMUX_SSH_TIMEOUT:-5}"
 # When a remote tab's connection drops (laptop slept, network changed), wait for
 # the host and re-attach the same session in place. "off" closes on error instead.
 TUIMUX_RECONNECT="${TUIMUX_RECONNECT:-on}"
-TUIMUX_REFRESH="${TUIMUX_REFRESH:-3}"          # panel auto-refresh interval (seconds)
 # TERM to use for *remote* interactive sessions. Ghostty's own "xterm-ghostty"
 # terminfo usually isn't installed on other machines, so propagating it makes
 # remote tmux abort with "missing or unsuitable terminal" and the tab dies.
@@ -97,11 +96,14 @@ SSH_OPTS=(-o ConnectTimeout="$TUIMUX_SSH_TIMEOUT" -o BatchMode=yes -o StrictHost
 err()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 note() { printf '\033[2m%s\033[0m\n'  "$*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# Single-quote a string for any POSIX sh (no bash-only $'…' forms).
+sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # the header of this file, from its third line to the "(end of usage)" mark
 usage() { sed -n '3,/^# (end of usage)/p' "$ENGINE_FILE" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
+# ----- platform and terminal detection ---------------------------------------
 # Which terminal we're running inside, normalized to a spawn driver:
-#   ghostty   → drive Ghostty (AppleScript keybind + keystroke)
+#   ghostty   → drive Ghostty (its own scripting; keystrokes on an older one)
 #   terminal  → drive Apple Terminal.app (AppleScript `do script`)
 # Apple Terminal is the universal macOS fallback — always installed and
 # scriptable — so any terminal we don't specifically recognise routes through it.
@@ -189,12 +191,13 @@ linux_display() {
   echo x11
 }
 
+# ----- tailnet and fleet -----------------------------------------------------
 # `tailscale status`/`ip` memoized per invocation via env vars. A single __hosts
 # otherwise shells out to tailscale ~16 times (discover + offline + once per host
 # via self_host); hosts_data fills this cache so its command-substitution
 # subshells reuse one snapshot. Other entry points just call tailscale directly.
 ts_status() {
-  [ -n "${_EOS_TS_STATUS+x}" ] && { printf '%s' "$_EOS_TS_STATUS"; return; }
+  [ -n "${_TUIMUX_TS_STATUS+x}" ] && { printf '%s' "$_TUIMUX_TS_STATUS"; return; }
   tailscale status 2>/dev/null
 }
 # Whether Tailscale can show us the tailnet: "ok", or why not ("logged out":
@@ -209,7 +212,7 @@ ts_state() {
   esac
 }
 ts_ip() {
-  [ -n "${_EOS_TS_IP+x}" ] && { printf '%s' "$_EOS_TS_IP"; return; }
+  [ -n "${_TUIMUX_TS_IP+x}" ] && { printf '%s' "$_TUIMUX_TS_IP"; return; }
   tailscale ip -4 2>/dev/null | head -1
 }
 
@@ -231,7 +234,7 @@ is_local() { [ "$1" = "$(self_host)" ]; }
 # identical everywhere. Derived from one place (here) and exposed to the dashboard
 # as a hosts_data column, so the UI and the tmux status bar can never disagree.
 fleet_order() {
-  [ -n "${_EOS_FLEET_ORDER+x}" ] && { printf '%s' "$_EOS_FLEET_ORDER"; return; }
+  [ -n "${_TUIMUX_FLEET_ORDER+x}" ] && { printf '%s' "$_TUIMUX_FLEET_ORDER"; return; }
   ts_status | awk '$1 ~ /^[0-9]/ && NF>=2 {print $2}' | LC_ALL=C sort -u
 }
 # 0-based position of a host in the fleet ordering (or the count, i.e. "past the
@@ -281,6 +284,7 @@ host_color() {
   color_for_index "$(fleet_index "$1")"
 }
 
+# ----- tmux styling and session names ----------------------------------------
 # tmux options tuimux sets on every session it drives, as tmux commands to put in
 # front of the one that opens the session: `tmux $(tmux_opts)new -A -s name`.
 # They must share that invocation: a separate `tmux set` only reaches a running
@@ -347,6 +351,7 @@ docker_name() {
   printf '%s-%s' "${adj[RANDOM % ${#adj[@]}]}" "${sci[RANDOM % ${#sci[@]}]}"
 }
 
+# ----- logins and ssh --------------------------------------------------------
 # The PRIMARY SSH username for a host: the first user of its explicit TUIMUX_LOGINS
 # mapping if any, else the global TUIMUX_LOGIN ($USER). A mapping's value may be a
 # comma-list ("user1,user2") of accounts to probe on that host; the first is the
@@ -445,6 +450,7 @@ require_reachable_host() {
   err "host '$only' is not in your reachable set:"; printf '%s\n' "$hosts" >&2; exit 1
 }
 
+# ----- discovery -------------------------------------------------------------
 # Discover reachable peers: this machine first, then EVERY online tailnet peer
 # (any owner). Ownership no longer gates inclusion — the dashboard decides what to
 # SHOW per scope (access-based "mine" vs the full "org" fleet); discovery just
@@ -558,8 +564,9 @@ true'
 #           "miquel@". For the org-fleet view + the OWNER column.
 #   mapping this row's login when the host is explicitly mapped, else empty (lets
 #           the UI tell a real per-host login from the default)
-#   probe   1 if tuimux should SSH-probe it (local, your own, or mapped), else 0 —
-#           org-view hosts you have no account on are listed but not probed
+#   probe   1 if tuimux should SSH-probe it: every online computer, a teammate's
+#           too (that is how it learns which ones you can use); 0 for an offline
+#           one and for phones and tablets
 #   color   the machine's accent (host_color) — UI uses it so the tmux bar matches
 #   login   the SSH username THIS row connects as (a host with several mapped users
 #           fans out to one row per user, each its own tmux server / session set)
@@ -597,17 +604,17 @@ hosts_data() {
   # instead of re-shelling tailscale. The per-host classification, colouring and
   # login resolution then happen in a SINGLE awk pass over that snapshot (rather
   # than ~5 subprocesses per host), keyed off the exported caches via ENVIRON.
-  export _EOS_TS_STATUS _EOS_TS_IP _EOS_FLEET_ORDER _EOS_ONLINE _EOS_OFFLINE _EOS_TS_TAGS
-  _EOS_TS_STATUS="$(tailscale status 2>/dev/null)"
-  _EOS_TS_IP="$(tailscale ip -4 2>/dev/null | head -1)"
-  _EOS_FLEET_ORDER="$(fleet_order)"
+  export _TUIMUX_TS_STATUS _TUIMUX_TS_IP _TUIMUX_FLEET_ORDER _TUIMUX_ONLINE _TUIMUX_OFFLINE _TUIMUX_TS_TAGS
+  _TUIMUX_TS_STATUS="$(tailscale status 2>/dev/null)"
+  _TUIMUX_TS_IP="$(tailscale ip -4 2>/dev/null | head -1)"
+  _TUIMUX_FLEET_ORDER="$(fleet_order)"
   # real tag labels (tag:dev …) for tagged devices — only when some exist
-  _EOS_TS_TAGS=""
-  case "$_EOS_TS_STATUS" in *tagged-devices*) _EOS_TS_TAGS="$(tag_labels)" ;; esac
-  _EOS_ONLINE="$(discover_hosts)" || return 1
+  _TUIMUX_TS_TAGS=""
+  case "$_TUIMUX_TS_STATUS" in *tagged-devices*) _TUIMUX_TS_TAGS="$(tag_labels)" ;; esac
+  _TUIMUX_ONLINE="$(discover_hosts)" || return 1
   me="$(self_host)"
   myowner="$(host_owner "$me")"
-  _EOS_OFFLINE="$(offline_hosts)"
+  _TUIMUX_OFFLINE="$(offline_hosts)"
   awk -v self="$me" -v myowner="$myowner" -v deflogin="$TUIMUX_LOGIN" \
       -v logins="$TUIMUX_LOGINS" -v teal="$TEAL" '
     function abso(x) { return x < 0 ? -x : x }
@@ -650,9 +657,9 @@ hosts_data() {
       }
     }
     BEGIN {
-      n = split(ENVIRON["_EOS_FLEET_ORDER"], F, "\n")
+      n = split(ENVIRON["_TUIMUX_FLEET_ORDER"], F, "\n")
       for (i=1; i<=n; i++) if (F[i] != "") IDX[F[i]] = i - 1
-      m = split(ENVIRON["_EOS_TS_STATUS"], S, "\n")
+      m = split(ENVIRON["_TUIMUX_TS_STATUS"], S, "\n")
       for (i=1; i<=m; i++) {
         c = split(S[i], f, /[ \t]+/)
         if (c >= 4) { o = f[3]; sub(/@$/, "", o); OWN[f[2]] = o; OS[f[2]] = tolower(f[4]) }
@@ -660,7 +667,7 @@ hosts_data() {
         if (c >= 4 && match(S[i], /relay "[^"]+"/)) RELAY[f[2]] = substr(S[i], RSTART + 7, RLENGTH - 8)
       }
       # host -> real tag (tag:dev …) for tagged devices, from tag_labels
-      mt = split(ENVIRON["_EOS_TS_TAGS"], TL, "\n")
+      mt = split(ENVIRON["_TUIMUX_TS_TAGS"], TL, "\n")
       for (i=1; i<=mt; i++) {
         if (TL[i] == "") continue
         tt = index(TL[i], "\t")
@@ -675,9 +682,9 @@ hosts_data() {
           cp = index(vv, ","); LG_FIRST[hk] = (cp > 0) ? substr(vv,1,cp-1) : vv  # primary login
         }
       }
-      no = split(ENVIRON["_EOS_ONLINE"], ON, "\n")
+      no = split(ENVIRON["_TUIMUX_ONLINE"], ON, "\n")
       for (i=1; i<=no; i++) { h = ON[i]; if (h == "") continue; emit(h, (h==self)?1:0, "online", "") }
-      nf = split(ENVIRON["_EOS_OFFLINE"], OFL, "\n")
+      nf = split(ENVIRON["_TUIMUX_OFFLINE"], OFL, "\n")
       for (i=1; i<=nf; i++) {
         if (OFL[i] == "") continue
         t = index(OFL[i], "\t")
@@ -708,6 +715,7 @@ peek_pane() {
 # script so the dashboard can run it over its persistent per-host shell).
 # Unknown kinds print nothing and fail.
 
+# ----- file browser scripts --------------------------------------------------
 # A path as the remote shell should see it: "~" and "~/x" expand to the remote
 # $HOME, anything else is quoted as it is.
 remote_path() {
@@ -794,6 +802,7 @@ base64 < "$s" 2>/dev/null || openssl base64 -in "$s"
 TUIMUX_THUMB
 )
 
+# ----- remote scripts, by kind -----------------------------------------------
 remote_script() {
   local kind="${1:-}"; shift
   case "$kind" in
@@ -858,8 +867,7 @@ do_attach() {
     new)    nm="$session"; [ "$nm" = "$NEW_SENTINEL" ] && nm="$(docker_name)"
             note "opening session '$nm' on $host (as $login) …"
             cmd="$(tmux_opts)new -A -s '$nm' -c $dir" ;;
-    none)   err "$host is unreachable."; return 1 ;;
-    *)      return 0 ;;
+    *)      return 1 ;;   # callers pass only attach or new
   esac
   cmd="tmux $(status_style "$host" "$login")$cmd"   # tint the bar with the machine's colour
   cmd="$(remote_script fit "$nm"); $cmd"            # and fit it to this terminal
@@ -978,7 +986,8 @@ open_console() {
 # ----- spawning new terminal surfaces ----------------------------------------
 # Opening a session launches a new terminal tab/window that execs straight into
 # ssh+tmux. macOS drives Ghostty / Apple Terminal.app via AppleScript (osascript);
-# Linux launches a terminal binary (GNOME Terminal, or a configured command).
+# Linux launches a terminal binary (GNOME Terminal, Ptyxis, Ghostty, another
+# known one, or a configured command).
 # Everything routes through term_spawn / term_focus / list_windows, each of which
 # branches on os_kind, so the rest of the engine stays platform-agnostic.
 
@@ -1565,9 +1574,19 @@ open_surface() {
   esac
 }
 
-# ----- keep-awake ------------------------------------------------------------
-# Single-quote a string for any POSIX sh (no bash-only $'…' forms).
-sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+# ----- routines --------------------------------------------------------------
+# Where a routine's files live on its computer, as its shell will read it (the
+# engine prints this text into scripts; it never expands it here).
+RDIR='$HOME/.cache/tuimux/routines'
+
+# The lines that write <content> to <path> on the routine's computer, between
+# <tag> marks nothing in it may equal; they end the launch with __FAIL__ when
+# the file can't be written.
+write_file_script() {
+  printf '%s\n%s\n%s' \
+    "cat > \"$1\" <<'$2' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }" \
+    "$3" "$2"
+}
 
 # Start a routine: a detached tmux session in <folder> on the host, with claude
 # typed into its normal interactive shell — so the user's rc files put claude on
@@ -1590,55 +1609,39 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 launch_script() {
   local session="$1" folder="$2" name="$3" host="$4" login="$5" ask="${6:-0}"
   local unattended="${7:-0}" allow="${8:-}" perms="${9:-list}"
-  local prompt delim dir pfile dfile wfile done_text="" write_done="" write_wait="" claude_cmd replace=""
+  local prompt delim dir pfile writes="" claude_cmd replace=""
   prompt="$(cat)"
   delim="TUIMUX_PROMPT_$RANDOM$RANDOM"
   while printf '%s\n' "$prompt" | grep -qxF "$delim"; do delim="${delim}X"; done
-  case "$folder" in
-    ""|"~") dir='"$HOME"' ;;
-    "~/"*)  dir="\"\$HOME\"/$(sh_quote "${folder#\~/}")" ;;
-    *)      dir="$(sh_quote "$folder")" ;;
-  esac
-  pfile="\$HOME/.cache/tuimux/routines/$name.prompt"
-  claude_cmd="claude \"\$(cat \"$pfile\")\""
-  if [ "$ask" = 1 ]; then
-    dfile="\$HOME/.cache/tuimux/routines/$name.done.md"
-    done_text="$(done_instruction "$name" "$session")"
-    write_done="cat > \"$dfile\" <<'TUIMUX_DONE_TEXT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
-$done_text
-TUIMUX_DONE_TEXT"
-    claude_cmd="claude --append-system-prompt \"\$(cat \"$dfile\")\" \"\$(cat \"$pfile\")\""
-  fi
-  if [ "$unattended" != 1 ]; then
+  dir="$(remote_path "$folder")"
+  pfile="$RDIR/$name.prompt"
+  if [ "$unattended" = 1 ]; then
+    writes="$(write_file_script "$RDIR/$name.run.sh" TUIMUX_RUN_SCRIPT "$(unattended_run "$name" "$allow" "$perms")")
+$(write_file_script "$RDIR/show.py" TUIMUX_SHOW_SCRIPT "$SHOW_ACTIVITY")"
+    # sh runs it whatever the login shell is; the session stays after it
+    claude_cmd="sh \"$RDIR/$name.run.sh\""
+    # the last run's session, left open to be read, makes way for this one
+    replace="[ -f \"$RDIR/$name.exit\" ] && tmux kill-session -t $(sh_quote "=$session") 2>/dev/null"
+  else
+    claude_cmd="claude \"\$(cat \"$pfile\")\""
+    if [ "$ask" = 1 ]; then
+      writes="$(write_file_script "$RDIR/$name.done.md" TUIMUX_DONE_TEXT "$(done_instruction "$name" "$session")")"
+      claude_cmd="claude --append-system-prompt \"\$(cat \"$RDIR/$name.done.md\")\" \"\$(cat \"$pfile\")\""
+    fi
     # claude starts only once the network is there (see interactive_wait); the
     # ";" is typed into the login shell, whichever it is
-    wfile="\$HOME/.cache/tuimux/routines/$name.wait.sh"
-    write_wait="cat > \"$wfile\" <<'TUIMUX_WAIT_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
-$(interactive_wait)
-TUIMUX_WAIT_SCRIPT"
-    claude_cmd="sh \"$wfile\"; $claude_cmd"
-  fi
-  if [ "$unattended" = 1 ]; then
-    write_done="cat > \"\$HOME/.cache/tuimux/routines/$name.run.sh\" <<'TUIMUX_RUN_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
-$(unattended_run "$name" "$allow" "$perms")
-TUIMUX_RUN_SCRIPT
-cat > \"\$HOME/.cache/tuimux/routines/show.py\" <<'TUIMUX_SHOW_SCRIPT' || { echo \"__FAIL__ couldn't write the prompt file (disk full?)\"; exit 0; }
-$SHOW_ACTIVITY
-TUIMUX_SHOW_SCRIPT"
-    # sh runs it whatever the login shell is; the session stays after it
-    claude_cmd="sh \"\$HOME/.cache/tuimux/routines/$name.run.sh\""
-    # the last run's session, left open to be read, makes way for this one
-    replace="[ -f \"\$HOME/.cache/tuimux/routines/$name.exit\" ] && tmux kill-session -t $(sh_quote "=$session") 2>/dev/null"
+    writes="$writes
+$(write_file_script "$RDIR/$name.wait.sh" TUIMUX_WAIT_SCRIPT "$(interactive_wait)")"
+    claude_cmd="sh \"$RDIR/$name.wait.sh\"; $claude_cmd"
   fi
   cat <<EOF
 ${replace:-:}
 if tmux has-session -t $(sh_quote "=$session") 2>/dev/null; then echo __EXISTS__; exit 0; fi
-rm -f "\$HOME/.cache/tuimux/routines/$name.outcome" "\$HOME/.cache/tuimux/routines/$name.exit"  # a fresh run, a fresh outcome
-mkdir -p "\$HOME/.cache/tuimux/routines" && cat > "$pfile" <<'$delim' || { echo "__FAIL__ couldn't write the prompt file (disk full?)"; exit 0; }
+rm -f "$RDIR/$name.outcome" "$RDIR/$name.exit"  # a fresh run, a fresh outcome
+mkdir -p "$RDIR" && cat > "$pfile" <<'$delim' || { echo "__FAIL__ couldn't write the prompt file (disk full?)"; exit 0; }
 $prompt
 $delim
-$write_done
-$write_wait
+$writes
 dir=$dir; [ -d "\$dir" ] || dir="\$HOME"
 tmux $(tmux_opts)$(status_style "$host" "$login")new -d -s $(sh_quote "$session") -c "\$dir" || { echo "__FAIL__ tmux couldn't start the session"; exit 0; }
 tmux send-keys -t $(sh_quote "=$session:") -l '$claude_cmd'
@@ -1773,7 +1776,7 @@ unattended_run() {
   [ "${3:-}" = auto ] && mode=auto
   [ -n "$allow" ] && tools=" --allowedTools $(sh_quote "$allow")"
   cat <<EOF
-d="\$HOME/.cache/tuimux/routines"
+d="$RDIR"
 echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.log"
 $(net_wait_functions)
 awake=""; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
@@ -1836,12 +1839,13 @@ done_instruction() {
   printf '%s\n' \
     "This session is the tuimux routine \"$name\" (tmux session $session)." \
     "When you believe the routine's work is finished, ask the user with your multiple-choice question tool: \"Done with $name?\" with the options \"Yes, close it\" and \"Not yet\"." \
-    "If they choose \"Yes, close it\", first write ONE short line saying what this run produced (e.g. \"12 new papers, 3 flagged for the Hub\") with: printf '%s\\n' \"<that line>\" > \"\$HOME/.cache/tuimux/routines/$name.outcome\"" \
+    "If they choose \"Yes, close it\", first write ONE short line saying what this run produced (e.g. \"12 new papers, 3 flagged for the Hub\") with: printf '%s\\n' \"<that line>\" > \"$RDIR/$name.outcome\"" \
     "Then run exactly: tmux kill-session -t '=$session'" \
     "That ends this session, and tuimux records the run as done, with your line as its outcome." \
     "If they choose \"Not yet\", keep helping, and ask again the next time you believe the work is finished. Never ask before the work is done."
 }
 
+# ----- keep-awake ------------------------------------------------------------
 # Flip keep-awake in ONE remote round trip: if the keeper session exists, kill it;
 # otherwise start an OS-appropriate keeper inside it. Prints exactly one of
 # __OFF__ / __ON__ / __UNSUPPORTED__ / __FAIL__.
@@ -2224,17 +2228,18 @@ EOF
   done
 }
 
+# ----- devices ---------------------------------------------------------------
 # A flat catalog of every device in the tailnet (whoever owns it), up or down —
 # the team fleet at a glance, without launching the dashboard.
 cmd_devices() {
   have tailscale || { err "tailscale not found"; exit 1; }
   printf '%-22s %-12s %-9s %-6s %s\n' HOST OWNER OS STATE 'LAST SEEN'
   local status; status="$(tailscale status 2>/dev/null)"
-  export _EOS_TS_TAGS; _EOS_TS_TAGS=""
-  case "$status" in *tagged-devices*) _EOS_TS_TAGS="$(tag_labels)" ;; esac
+  export _TUIMUX_TS_TAGS; _TUIMUX_TS_TAGS=""
+  case "$status" in *tagged-devices*) _TUIMUX_TS_TAGS="$(tag_labels)" ;; esac
   printf '%s\n' "$status" | awk '
     BEGIN {
-      n=split(ENVIRON["_EOS_TS_TAGS"], TL, "\n")
+      n=split(ENVIRON["_TUIMUX_TS_TAGS"], TL, "\n")
       for (i=1;i<=n;i++) { t=index(TL[i],"\t"); if (t>0) TAGS[substr(TL[i],1,t-1)]=substr(TL[i],t+1) }
     }
     $1=="" { next }
@@ -2366,7 +2371,7 @@ case "${1:-}" in
   devices       ) cmd_devices ;;
   doctor        ) doctor ;;
   # ----- backend called by the Textual UI -----
-  __hosts       ) shift; [ "${1:-}" = org ] && export TUIMUX_SCOPE=org; hosts_data ;;
+  __hosts       ) hosts_data ;;
   __probe       ) shift; probe_host "${1:-}" "${2:-}" ;;
   __peek        ) shift; peek_pane "${1:-}" "${2:-}" "${3:-}" ;;
   __login       ) printf '%s\n' "$TUIMUX_LOGIN" ;;
