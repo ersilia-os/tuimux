@@ -27,6 +27,15 @@ for _leak in (
 ):
     os.environ.pop(_leak, None)
 
+# A stand-in tmux for every test, so none reaches a real tmux server and the
+# suite runs where tmux is not installed. It answers like a tmux with no
+# server; a test that needs more puts its own stand-in in front.
+_BIN = tempfile.mkdtemp(prefix="tuimux-bin-test-")
+with open(os.path.join(_BIN, "tmux"), "w") as _f:
+    _f.write("#!/bin/sh\nexit 1\n")
+os.chmod(os.path.join(_BIN, "tmux"), 0o755)
+os.environ["PATH"] = _BIN + os.pathsep + os.environ["PATH"]
+
 from tuimux import routines  # noqa: E402
 
 # Never touch the real routines registry or run state from a test.

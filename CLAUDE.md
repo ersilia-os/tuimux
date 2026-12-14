@@ -30,7 +30,7 @@
 - **Run ruff before every commit.** `ruff check` and `ruff format` must both pass. `ruff.toml` is the canonical Ersilia config; `pre-commit install` runs it for you, and CI (`.github/workflows/ci.yml`) runs it and `pytest` on every PR.
 - **Keep modules under ~600 lines.** Add a mixin or a helper module rather than growing `app.py` back.
 - **Docstrings: NumPy convention.** Write succinct NumPy-style docstrings for every public class, function, and method. For private helpers, only add a docstring when the intent isn't obvious from the name and signature.
-- **Keep code, docstrings, and docs aligned.** When a subcommand or setting changes, update the engine's usage header, the README, and `config.example` in the same commit.
+- **Keep code, docstrings, and docs aligned.** When a subcommand or setting changes, update the engine's usage header, the README, `docs/` and `config.example` in the same commit.
 
 ## Tests
 
@@ -46,7 +46,7 @@
 
 ## README guidelines
 
-- **Be brutally brief.** The README answers "what is this and how do I use it". Long-form content belongs in `docs/`.
+- **Be brutally brief.** The README answers "what is this and how do I use it". Long-form content belongs in `docs/` (`dashboard.md`, `files.md`, `routines.md`, `setup.md`), which the README links to.
 - **No AI-style filler.** Skip generic Installation / Contributing / License / Acknowledgements boilerplate.
 - Keep the About the Ersilia Open Source Initiative footer, with its logo, as the last section.
 
