@@ -1646,20 +1646,59 @@ echo __NONE__'
 # the session and kept in <name>.log; then its exit code and last line go to
 # <name>.exit and <name>.outcome for tuimux to read, and a closing line says
 # the session stays open. Args: <name> <allow>.
+#
+# A run can start on a computer with no network: a sleeping Mac wakes for a
+# few seconds now and then, long enough for tuimux to start what is due. So
+# the run first waits until the API answers (up to 6 hours: on a sleeping
+# laptop, until you open it), runs claude again (up to 3 times) when a run
+# fails for want of network, and on macOS holds off sleep while claude works.
+# <name>.exit is written only at the very end: it is how tuimux tells a
+# finished run from one that is waiting or working.
 unattended_run() {
   local name="$1" allow="$2" tools=""
   [ -n "$allow" ] && tools=" --allowedTools $(sh_quote "$allow")"
   cat <<EOF
 d="\$HOME/.cache/tuimux/routines"
 echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.log"
-{
-  claude -p "\$(cat "\$d/$name.prompt")" --permission-mode dontAsk$tools \\
-    --append-system-prompt "$(unattended_instruction "$name")"
-  echo \$? > "\$d/$name.exit"
-} 2>&1 | tee "\$d/$name.log"
+online() {
+  command -v curl >/dev/null 2>&1 || return 0   # can't tell: just try
+  curl -s -o /dev/null --max-time 8 "\${TUIMUX_API_URL:-https://api.anthropic.com}" 2>/dev/null
+}
+wait_online() {
+  n=0
+  until online; do
+    [ \$n -eq 0 ] && echo "No network: waiting for it since \$(date +%H:%M)."
+    n=\$((n + 1))
+    [ \$n -gt \${TUIMUX_NET_TRIES:-720} ] && return 1
+    sleep \${TUIMUX_NET_EVERY:-30}
+  done
+  [ \$n -gt 0 ] && echo "The network is back at \$(date +%H:%M)."
+  return 0
+}
+awake=""; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
+try=1
+while :; do
+  if ! wait_online; then
+    echo "No network for hours: gave up at \$(date +%H:%M)." | tee "\$d/$name.log"
+    code=1; break
+  fi
+  {
+    \$awake claude -p "\$(cat "\$d/$name.prompt")" --permission-mode dontAsk$tools \\
+      --append-system-prompt "$(unattended_instruction "$name")"
+    echo \$? > "\$d/$name.code"
+  } 2>&1 | tee "\$d/$name.log"
+  code=\$(cat "\$d/$name.code" 2>/dev/null || echo 1); rm -f "\$d/$name.code"
+  [ "\$code" = 0 ] && break
+  grep -qiE "reach the API|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|network error" "\$d/$name.log" || break
+  [ \$try -ge 3 ] && break
+  try=\$((try + 1))
+  echo "The network dropped: trying again (\$try of 3)."
+  sleep \${TUIMUX_NET_EVERY:-30}
+done
 grep -v '^[[:space:]]*\$' "\$d/$name.log" | tail -n 1 | cut -c1-200 > "\$d/$name.outcome"
+echo "\$code" > "\$d/$name.exit"
 echo
-echo "tuimux routine $name: finished at \$(date +%H:%M) (exit \$(cat "\$d/$name.exit" 2>/dev/null || echo "?")). This session stays open until its next run; close it when you have read it."
+echo "tuimux routine $name: finished at \$(date +%H:%M) (exit \$code). This session stays open until its next run; close it when you have read it."
 EOF
 }
 
