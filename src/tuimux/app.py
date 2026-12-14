@@ -174,6 +174,7 @@ class Tuimux(
         self._launching = set()
         # name -> (monotonic time, reason) of a failed start, for the retry backoff
         self._failed = {}
+        self._ended_asked = {}  # name -> when we last asked whether its run ended
         self._claude_where = {}  # host -> where claude lives there ("" = not found)
         self._routines_mtime = None
         self._rtable = None

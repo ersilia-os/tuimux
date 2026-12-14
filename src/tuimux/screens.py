@@ -373,7 +373,7 @@ class RoutineForm(ModalScreen[dict]):
                         "interactive",
                     ),
                     (
-                        "unattended  ·  Claude runs alone; the run closes itself",
+                        "unattended  ·  Claude runs alone; its session stays to be read",
                         "unattended",
                     ),
                 ),

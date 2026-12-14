@@ -3152,7 +3152,7 @@ def test_ask_done_hands_claude_the_finish_instruction_separately():
     assert "--append-system-prompt" not in plain and "Done with" not in plain
 
 
-def test_unattended_routine_runs_claude_in_print_mode_and_closes_itself():
+def test_unattended_routine_runs_claude_in_print_mode_and_stays_open():
     out = subprocess.run(
         ["bash", hostmod.ENGINE, "__remote", "launch", "routine-t", "~", "t", "h", "u"]
         + ["1", "1", "Read,Bash(gh *)"],
@@ -3161,7 +3161,12 @@ def test_unattended_routine_runs_claude_in_print_mode_and_closes_itself():
         text=True,
     ).stdout
     typed = next(ln for ln in out.splitlines() if " -l " in ln)
-    assert 't.run.sh"; exit' in typed  # the session closes when the run ends
+    # the session stays when the run ends, so it can be opened at any time
+    assert typed.rstrip().endswith("t.run.sh\"'") and "exit" not in typed
+    assert "This session stays open" in out
+    # the last run's session, finished, makes way; a working one never does
+    first = out.splitlines()[0]
+    assert 't.exit" ] && tmux kill-session' in first
     assert "claude -p" in out and "--permission-mode dontAsk" in out
     assert "--allowedTools 'Read,Bash(gh *)'" in out
     assert "Never ask the user anything" in out
@@ -3423,6 +3428,72 @@ def test_failed_unattended_run_is_kept_and_shown():
     assert "unattended" in card[0]
     assert card[1].startswith("failed (exit 1): couldn't reach the API")
     assert "routines/lit.log" in card[1]
+
+
+def test_unattended_launch_replaces_a_finished_session_only():
+    with tempfile.TemporaryDirectory() as d:
+        log, stub = os.path.join(d, "log"), os.path.join(d, "tmux")
+        with open(stub, "w") as f:  # a tmux where the session always exists
+            f.write('#!/bin/sh\necho "$*" >> "$TMUX_LOG"\n[ "$1" = has-session ]\n')
+        os.chmod(stub, 0o755)
+        script = subprocess.run(
+            ["bash", hostmod.ENGINE, "__remote", "launch", "routine-t", "~", "t"]
+            + ["h", "u", "0", "1", ""],
+            input="hello",
+            capture_output=True,
+            text=True,
+        ).stdout
+        env = {**os.environ, "HOME": d, "TMUX_LOG": log}
+        env["PATH"] = d + os.pathsep + env["PATH"]
+
+        def launch():
+            open(log, "w").close()
+            out = subprocess.run(
+                ["sh", "-c", script], capture_output=True, text=True, env=env
+            ).stdout
+            return out, open(log).read()
+
+        out, calls = launch()  # still working: no exit file
+        assert "__EXISTS__" in out and "kill-session" not in calls
+        os.makedirs(os.path.join(d, ".cache/tuimux/routines"))
+        open(os.path.join(d, ".cache/tuimux/routines/t.exit"), "w").write("0\n")
+        out, calls = launch()  # finished: its session is closed first
+        assert "kill-session -t =routine-t" in calls
+
+
+def test_unattended_run_that_ended_shows_done_and_stays_open():
+    live = {**_live("routine-lit"), "agent": False, "state": "idle"}
+    base = dict(
+        sched_ok=True, enabled=True, sess=live, due=False, live=True, probed=True
+    )
+    now = datetime(2026, 11, 15, 12, 0).timestamp()
+    status = lambda **kw: routine_cells._routine_status(  # noqa: E731
+        **base, unattended=True, since=now - 3600, now=now, **kw
+    )
+    assert status()[0].startswith("working")  # no exit code yet
+    word, style, todo = status(done_at=now - 60)
+    assert word == "done 11:59 ✓ · open" and todo is None  # it never nags
+    word, style, todo = status(done_at=now - 60, exit_code=2)
+    assert word == "failed 11:59 · open" and theme.RED in style
+    # its menu: open it, run it again, or close it
+    acts = [a for _, a in routine_cells._routine_options(_routine(), True, True)]
+    assert acts[:3] == ["run", "again", "done"]
+
+    # a due routine whose finished session is still open is started again
+    a = _routine_app(sessions=[live])
+    a._routines[0]["mode"] = "unattended"
+    a._table = object()
+    a._modal_open = lambda: False
+    a._registry_mtime = lambda: a._routines_mtime
+    a._request_render = lambda: None
+    started = []
+    a._launch = lambda r, login, open_after: started.append(r["name"])
+    a._rstate["lit"] = {**routines.new_entry(0), "last": 10.0, "done": None}
+    a._tick_routines()
+    assert started == []  # still working: left alone
+    a._rstate["lit"]["done"] = 20.0
+    a._tick_routines()
+    assert started == ["lit"]
 
 
 # ---- capacity: each computer's CPU, RAM and GPU on its header row ----------
