@@ -242,6 +242,7 @@ def launch_routine(host, login, r):
         ask,
         alone,
         r.get("allow", ""),
+        "auto" if routines.permissions(r) == "auto" else "list",
     ]
     if not _persistent(host):
         return _run(

@@ -43,6 +43,14 @@ def _routine_detail(r, entry=None, failed="", now=None):
     return body
 
 
+REFUSED_EXIT = 77  # a run that ended well but had tools refused (engine.sh)
+
+
+def _how(exit_code):
+    """What follows "failed <when>" in THIS RUN: why, when tuimux knows."""
+    return " · tools refused" if exit_code == REFUSED_EXIT else ""
+
+
 def _append_latest(body, r, run, failed, now):
     """Line 2 of the card: how the latest run went."""
     if failed:
@@ -55,7 +63,8 @@ def _append_latest(body, r, run, failed, now):
         body.append(f"started {_ago(now - run['start'])}, not done yet", "dim")
         return
     if run.get("exit"):
-        body.append(f"failed (exit {run['exit']})", RED)
+        why = "tools refused" if run["exit"] == REFUSED_EXIT else f"exit {run['exit']}"
+        body.append(f"failed ({why})", RED)
         if run["outcome"]:
             body.append(f": {run['outcome']}", "dim")
         body.append(f"  ·  log ~/.cache/tuimux/routines/{r['name']}.log", "dim")
@@ -265,7 +274,11 @@ def _routine_status(
         if unattended and done_at:
             # finished, its session left open to be read: it asks nothing of you
             if exit_code:
-                return (f"failed {_day(done_at, now)} · open", RED, None)
+                return (
+                    f"failed {_day(done_at, now)}{_how(exit_code)} · open",
+                    RED,
+                    None,
+                )
             return (f"done {_day(done_at, now)} ✓ · open", "dim", None)
         if unattended or st in ("running", "working"):  # claude -p, or busy
             return (f"working{'.' * (tick % 4):<3} · {tail}", "", None)
@@ -282,7 +295,7 @@ def _routine_status(
         return ("fix schedule", RED, None)
     if not enabled:  # off: still say how its last run went
         if done_at and exit_code:
-            return (f"failed {_day(done_at, now)} · off", RED, None)
+            return (f"failed {_day(done_at, now)}{_how(exit_code)} · off", RED, None)
         if done_at:
             return (f"done {_day(done_at, now)} ✓ · off", "dim", None)
         return ("off", "dim", None)
@@ -295,7 +308,8 @@ def _routine_status(
             return ("missed · computer off", AMBER, None)
         return ("due · checking…", "dim", None)
     if done_at and exit_code:
-        return (f"failed {_day(done_at, now)}", RED, None)  # the card says how
+        # the card says how
+        return (f"failed {_day(done_at, now)}{_how(exit_code)}", RED, None)
     if done_at:
         return (f"done {_day(done_at, now)} ✓", "dim", None)
     return ("scheduled", "dim", None)

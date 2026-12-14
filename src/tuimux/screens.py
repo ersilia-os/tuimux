@@ -386,10 +386,24 @@ class RoutineForm(ModalScreen[dict]):
                 r.get("ask_done", True),
                 id="f-ask-done",
             )
-            yield Label(
-                Text.assemble(
-                    "allow", ("  ·  tools it may use; everything else is denied", "dim")
+            yield Label("permissions", classes="field", id="f-perms-label")
+            yield Select(
+                (
+                    (
+                        "auto  ·  safe actions run, risky ones are refused",
+                        "auto",
+                    ),
+                    (
+                        "allow list  ·  only the tools listed below",
+                        "allow list",
+                    ),
                 ),
+                value=routines.permissions(r),
+                allow_blank=False,
+                id="f-perms",
+            )
+            yield Label(
+                Text.assemble("allow", ("  ·  tools it may always use", "dim")),
                 classes="field",
                 id="f-allow-label",
             )
@@ -428,11 +442,11 @@ class RoutineForm(ModalScreen[dict]):
             self._show_mode(str(e.value))
 
     def _show_mode(self, mode):
-        # interactive asks "done?" at the end; unattended needs its allow list
+        # interactive asks "done?" at the end; unattended needs its permissions
         alone = mode == "unattended"
         self.query_one("#f-ask-done", Checkbox).display = not alone
-        self.query_one("#f-allow-label", Label).display = alone
-        self.query_one("#f-allow", Input).display = alone
+        for field in ("#f-perms-label", "#f-perms", "#f-allow-label", "#f-allow"):
+            self.query_one(field).display = alone
 
     def _preview_schedule(self, text):
         # Live: when it would next run, or what's wrong with the phrase.
@@ -507,6 +521,7 @@ class RoutineForm(ModalScreen[dict]):
             "enabled": self.routine["enabled"],
             "ask_done": self.query_one("#f-ask-done", Checkbox).value,
             "mode": str(self.query_one("#f-mode", Select).value),
+            "permissions": str(self.query_one("#f-perms", Select).value),
             "allow": self.query_one("#f-allow", Input).value.strip(),
             "prompt": self.query_one("#f-prompt", TextArea).text.strip("\n"),
         }

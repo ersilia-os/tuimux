@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Unattended routines can do their work.** A new `permissions` setting per routine: `auto` runs Claude in its auto mode (safe actions go ahead, risky ones are refused); `allow list` keeps the old behaviour, where every tool outside `allow` is refused. New routines use `auto`, and so does an existing unattended routine with an empty allow list, which could do nothing before.
+- **You see an unattended run working.** Its session shows each tool Claude calls and what it says, as it happens, instead of nothing until the end. This needs `python3` on that computer.
+- **A run that had tools refused shows as failed.** THIS RUN reads `failed 08:00 · tools refused` and the card names the tools, instead of `done ✓`.
+
 ## v0.6.0 — 2026-12-14
 
 - **A file browser.** `b` on a session or a computer walks its folders inside tuimux. Text, Markdown, CSV and JSON preview beside the list; pictures show at full resolution in Ghostty and Kitty (also inside tmux) and as a coarse drawing elsewhere. A picture on another computer shows blurred at once and then sharpens, because that computer makes the small copies itself. `d` downloads a file or folder, `o` opens it in its app, `c` copies its path, `t` starts a session in the folder, `space` is a quick look, and `?` lists every key. (#47)

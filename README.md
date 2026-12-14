@@ -82,6 +82,7 @@ schedule = "weekly mon 09:00"   # daily 09:00 · weekdays 09:00 · monthly 1 09:
 enabled = true
 ask_done = true
 mode = "interactive"            # or "unattended"
+permissions = "auto"            # unattended only; or "allow list"
 allow = ""                      # unattended only, e.g. "Read,Grep,WebFetch,Bash(gh *)"
 prompt = """
 /literature-digest
@@ -90,7 +91,7 @@ prompt = """
 
 An interactive routine waits for the network before it starts Claude, because Claude connects its MCP servers and connectors only at the start: a session started before DNS is up (a Mac that just woke, a VPN still connecting) would have none of them. `ctrl+c` skips the wait.
 
-**Unattended routines** run `claude -p` instead: Claude asks nothing, and THIS RUN shows `working`, then `done` or `failed`. The session stays when the run ends (`done 09:12 ✓ · open`), so `enter` opens it at any time to see what it did; the next run replaces it, and `d` closes it sooner. Tools outside `allow` (and your `~/.claude/settings.json` allow rules) are denied, and Claude skips those steps. The output is kept in `~/.cache/tuimux/routines/<name>.log`. A run that starts with no network (a sleeping laptop wakes briefly now and then) waits for it, a run cut by a network drop is tried again up to three times, and a Mac is kept awake while Claude works. Use them for skills that need no answers from you.
+**Unattended routines** run `claude -p` instead: Claude asks nothing, and THIS RUN shows `working`, then `done` or `failed`. The session stays when the run ends (`done 09:12 ✓ · open`), so `enter` opens it at any time to see what it did; the next run replaces it, and `d` closes it sooner. The session shows what Claude does as it goes (this needs `python3` on that computer; without it, only the final answer). With `permissions = "auto"` Claude runs in its auto mode: safe actions go ahead and risky ones are refused. With `"allow list"`, every tool outside `allow` (and your `~/.claude/settings.json` allow rules) is refused. A run that had tools refused shows as `failed · tools refused`, and its card names them. The output is kept in `~/.cache/tuimux/routines/<name>.log`. A run that starts with no network (a sleeping laptop wakes briefly now and then) waits for it, a run cut by a network drop is tried again up to three times, and a Mac is kept awake while Claude works. Use them for skills that need no answers from you.
 
 ## Setup conventions
 

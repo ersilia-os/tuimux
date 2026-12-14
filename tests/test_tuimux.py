@@ -6,6 +6,7 @@ standalone with `python tests/test_tuimux.py`.
 """
 
 import contextlib
+import json
 import os
 import re
 import subprocess
@@ -2688,6 +2689,7 @@ def test_registry_round_trip_keeps_awkward_prompts():
             "enabled": False,
             "ask_done": False,
             "mode": "unattended",
+            "permissions": "allow list",
             "allow": 'Read,Bash(gh "x" *)',
             "prompt": prompt,
         }
@@ -2700,6 +2702,13 @@ def test_registry_round_trip_keeps_awkward_prompts():
     old = routines.load_registry()[0]
     assert old["ask_done"] is True
     assert (old["mode"], old["allow"]) == ("interactive", "")
+    # written before `permissions` existed: a list keeps "allow list"; with
+    # no list nothing was allowed, so it gets "auto"
+    assert routines.permissions({"allow": "Read"}) == "allow list"
+    assert routines.permissions({"allow": ""}) == "auto"
+    explicit = {"allow": "", "permissions": "allow list"}
+    assert routines.permissions(explicit) == "allow list"
+    assert old["permissions"] == "auto"
     # a state file from before opened/done existed still loads
     routines.save_state({"lit": {"since": 1.0, "last": None}})
     entry = {"since": 1.0, "last": None, "opened": False, "done": None, "runs": []}
@@ -3483,6 +3492,85 @@ def test_unattended_launch_replaces_a_finished_session_only():
         open(os.path.join(d, ".cache/tuimux/routines/t.exit"), "w").write("0\n")
         out, calls = launch()  # finished: its session is closed first
         assert "kill-session -t =routine-t" in calls
+
+
+def _engine_text(call):
+    """What a shell `call` prints with the engine sourced."""
+    return subprocess.run(
+        ["bash", "-c", f"source {hostmod.ENGINE} __login >/dev/null 2>&1; {call}"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "TUIMUX_CONFIG": "/dev/null"},
+    ).stdout
+
+
+def test_unattended_run_shows_activity_and_fails_on_refused_tools():
+    script = _engine_text("unattended_run t '' auto")
+    assert "--permission-mode auto" in script
+    listed = _engine_text("unattended_run t Read list")
+    assert "--permission-mode dontAsk --allowedTools 'Read'" in listed
+    show = _engine_text('printf "%s\\n" "$SHOW_ACTIVITY"')
+    compile(show, "show.py", "exec")  # it is Python that parses
+    said = {"type": "text", "text": "Reading the inbox."}
+    called = {"type": "tool_use", "name": "Bash", "input": {"command": "gh  pr list"}}
+    answer = {"type": "text", "text": "3 emails triaged"}
+    events = [
+        {"type": "system", "subtype": "init"},
+        {"type": "assistant", "message": {"content": [said, called]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result"}]}},
+        {"type": "assistant", "message": {"content": [answer]}},
+    ]
+    with tempfile.TemporaryDirectory() as d:
+        cache = os.path.join(d, ".cache/tuimux/routines")
+        os.makedirs(cache)
+        for name, text in (("t.prompt", "hello"), ("show.py", show)):
+            open(os.path.join(cache, name), "w").write(text)
+        stubs = {
+            "curl": "exit 0",
+            # like the real one, it prints events only when asked to stream
+            "claude": 'case "$*" in *stream-json*) cat "$HOME/stream" ;; '
+            '*) echo "3 emails triaged" ;; esac',
+            "python3": f'exec {sys.executable} "$@"',
+        }
+        for name, body in stubs.items():
+            path = os.path.join(d, name)
+            open(path, "w").write("#!/bin/sh\n" + body + "\n")
+            os.chmod(path, 0o755)
+
+        def run(denials, formatter=True):
+            end = {"type": "result", "result": "3 emails triaged"}
+            end["permission_denials"] = denials
+            with open(os.path.join(d, "stream"), "w") as f:
+                f.write("".join(json.dumps(e) + "\n" for e in [*events, end]))
+            if not formatter:  # as on a computer where it can't be used
+                os.remove(os.path.join(cache, "show.py"))
+            path = f"{d}:/usr/bin:/bin"
+            out = subprocess.run(
+                ["/bin/sh", "-c", script],
+                capture_output=True,
+                text=True,
+                env={"HOME": d, "PATH": path},
+            ).stdout
+            exit_code = open(os.path.join(cache, "t.exit")).read().strip()
+            return out, exit_code, open(os.path.join(cache, "t.outcome")).read().strip()
+
+        out, code, outcome = run([])
+        # each step as it happens, the answer once, and a clean end
+        assert "Reading the inbox." in out and "  · Bash: gh pr list" in out
+        assert out.count("3 emails triaged") == 1
+        assert (code, outcome) == ("0", "3 emails triaged")
+        assert not os.path.exists(os.path.join(cache, "t.denied"))
+        refused = [{"tool_name": n} for n in ("Write", "Bash", "Write")]
+        out, code, outcome = run(refused)
+        assert code == str(routine_cells.REFUSED_EXIT)
+        assert outcome == "Tools refused: Bash, Write x2"
+        assert "counts as failed" in out
+        out, code, outcome = run([], formatter=False)  # only the plain answer
+        assert "its answer shows when it ends" in out
+        assert (code, outcome) == ("0", "3 emails triaged")
+    # THIS RUN says why
+    assert routine_cells._how(routine_cells.REFUSED_EXIT) == " · tools refused"
+    assert routine_cells._how(1) == ""
 
 
 def test_unattended_run_waits_for_the_network_and_tries_again():

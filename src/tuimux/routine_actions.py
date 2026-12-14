@@ -128,6 +128,7 @@ class RoutineActions:
             "enabled": True,
             "ask_done": True,
             "mode": "interactive",
+            "permissions": routines.PERMISSIONS[0],
             "allow": "",
             "prompt": "",
         }
