@@ -200,8 +200,10 @@ class RoutinesPanel:
         dot = _marker(
             {"local": "up", "online": "up", "offline": "offline"}.get(state, "checking")
         )
+        # an offline computer reads as in the sessions table: hollow dot, gray name
+        name = "dim" if state == "offline" else f"bold {accent}".strip()
         return (
-            (dot, (host, f"bold {accent}".strip())),
+            (dot, (host, name)),
             ((state, "dim italic" if state in ("offline", "checking…") else "dim"),),
             (),
             (),

@@ -32,6 +32,17 @@ def test_parse_ls_reads_gnu_and_bsd_listings():
     bsd = "__DIR__ /Users/u\nDirectory|64|1700000000|./Docs\nRegular File|3|1|./a\n"
     assert [e["dir"] for e in files._parse_ls(bsd)[1]] == [True, False]
     assert files._parse_ls("__ERR__ cannot open this folder\n")[2].startswith("cannot")
+
+
+def test_a_listing_names_the_home_folder_and_paths_under_it_read_as_tilde():
+    out = "__DIR__ /home/u/proj\n__HOME__ /home/u\nregular file|1|1|./a\n"
+    assert files._home_in(out) == "/home/u"
+    assert [e["name"] for e in files._parse_ls(out)[1]] == ["a"]  # not an entry
+    assert files._home_in("__ERR__ cannot open this folder\n") == ""
+    assert files.tilde("/home/u/proj", "/home/u") == "~/proj"
+    assert files.tilde("/home/u", "/home/u") == "~"
+    assert files.tilde("/home/user2/x", "/home/u") == "/home/user2/x"
+    assert files.tilde("/srv/x", "") == "/srv/x"  # home not known yet
     assert files._parse_ls(None)[2]  # the computer didn't answer
     assert files.parent("/home/u/proj") == "/home/u"
     assert files.parent("/home") == "/" and files.parent("/") == "/"
@@ -57,6 +68,7 @@ def test_engine_file_scripts_list_read_and_fetch():
         with open(os.path.join(tmp, "raw.bin"), "wb") as f:
             f.write(b"a\x00b")
         path, entries, error = files._parse_ls(run("ls", tmp))
+        assert files._home_in(run("ls", tmp))  # the real script names the home
         assert error == "" and os.path.samefile(path, tmp)
         assert [(e["name"], e["dir"]) for e in entries] == [
             ("a dir", True),
@@ -160,13 +172,21 @@ def test_file_list_dates_kinds_header_and_count():
     assert at(2025, 12, 20, 8, 0) == "Dec 2025"
     kinds = [file_list.kind(n) for n in ("a.PNG", "run.py", "x.csv", "LICENSE")]
     assert kinds == ["picture", "code", "data", "other"]
-    assert "Name ▾" in file_list.header(False).plain
-    assert "Modified ▾" in file_list.header(True).plain
+    assert "NAME ▾" in file_list.header(False).plain
+    assert "MODIFIED ▾" in file_list.header(True).plain
     # the header's columns line up with a row's
     row = file_list._row({"name": "a.py", "dir": False, "size": 5, "mtime": now}, now)
     assert len(row.plain) == len(file_list.header(False).plain)
-    assert file_list.count([1, 2, 3], [1]) == "1 item  ·  2 not shown"
-    assert file_list.count([1, 2], [1, 2]) == "2 items"
+    # a narrow window drops the date, from the header and from the rows alike
+    entry = {"name": "a.py", "dir": False, "size": 5, "mtime": now}
+    slim = file_list._row(entry, now, narrow=True)
+    assert len(slim.plain) == len(file_list.header(False, narrow=True).plain)
+    assert len(slim.plain) < len(row.plain)
+    assert "newest" in file_list.header(True, narrow=True).plain
+    # the frame's count says why some files don't show
+    assert file_list.count(3, 1) == "1 item  ·  2 hidden"
+    assert file_list.count(2, 2) == "2 items"
+    assert file_list.count(30, 24, 2) == "2 of 24"
     # formats only another computer can convert count as pictures there
     assert file_list._is_picture("scan.tiff", remote=True)
 
@@ -191,7 +211,7 @@ def test_previews_format_markdown_tables_and_json():
     assert '"a": [\n' in shown.code
     # the start of a longer JSON file can't be parsed: left alone
     assert previews.build("c.json", '{"a":[1,', complete=False)[0].code == '{"a":[1,'
-    assert previews.build("empty.txt", " \n")[0].plain == "An empty file."
+    assert previews.build("empty.txt", " \n")[0].plain == "Empty."
 
 
 def test_clipboard_command_and_key_help(monkeypatch):

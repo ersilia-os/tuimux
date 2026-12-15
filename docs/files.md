@@ -1,6 +1,6 @@
 # Files
 
-`b` opens a file browser on the highlighted session's folder (on a computer's header row, its home folder). Text, tables, Markdown and pictures preview beside the list. `?` lists every key.
+`b` opens a file browser on the highlighted session's folder (on a computer's header row, its home folder). Text, tables, Markdown and pictures preview beside the list. `?` lists every key. In a window under 90 columns the list drops its MODIFIED column to leave room for the preview.
 
 | Key | |
 |---|---|

@@ -27,13 +27,40 @@ ABANDON_OVER_BYTES = 5_000_000
 OPENED = os.path.expanduser("~/.cache/tuimux/files")  # copies made to open a file
 
 
+def _home_in(out):
+    """The home folder an ``ls`` answer names (its ``__HOME__`` line), or ""."""
+    for ln in (out or "").splitlines()[:3]:
+        if ln.startswith("__HOME__ "):
+            return ln[len("__HOME__ ") :].strip()
+    return ""
+
+
+def tilde(path, home):
+    """`path` as it reads best: ``~/x`` when it is under `home`.
+
+    Parameters
+    ----------
+    path : str
+    home : str
+        The home folder there, or "" when it isn't known.
+
+    Returns
+    -------
+    str
+    """
+    if home and home != "/" and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home) :]
+    return path
+
+
 def _parse_ls(out):
     """Parse the engine's ``ls`` script output.
 
     Parameters
     ----------
     out : str or None
-        ``__DIR__ <path>`` then ``type|size|mtime|./name`` lines, or
+        ``__DIR__ <path>`` and ``__HOME__ <path>``, then
+        ``type|size|mtime|./name`` lines, or
         ``__ERR__ <why>``; None when the computer didn't answer.
 
     Returns
@@ -229,6 +256,7 @@ class Reader:
         self._shell = None
         self._fetching = None  # (path, size) of the whole-file read in flight
         self.abandoned = set()  # paths whose fetch `abandon` cut short
+        self.home = ""  # the home folder there, once a listing has named it
         # whether this computer can make small pictures itself (`thumb`); this
         # one doesn't need to: nothing crosses a network
         self.can_thumb = not local
@@ -262,7 +290,9 @@ class Reader:
 
     def list_dir(self, path):
         """List a folder: ``(path, entries, error)`` as `_parse_ls` returns."""
-        return _parse_ls(self._run("ls", path, LIST_TIMEOUT))
+        out = self._run("ls", path, LIST_TIMEOUT)
+        self.home = _home_in(out) or self.home
+        return _parse_ls(out)
 
     def head(self, path):
         """The start of a file.

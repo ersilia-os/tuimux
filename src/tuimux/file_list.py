@@ -50,32 +50,60 @@ def kind(name):
     return "code" if ext in _CODE else "data" if ext in _DATA else "other"
 
 
-def header(newest):
-    """The line above the list: column names, an arrow on the sorted one."""
-    name, when = ("Name", "Modified ▾") if newest else ("Name ▾", "Modified")
-    return Text(f"{set_cell_size(name, NAME_CELLS)} {'Size':>5} {when:>10}", "dim")
+def header(newest, narrow=False):
+    """The line above the list: column names, an arrow on the sorted one.
+
+    Parameters
+    ----------
+    newest : bool
+        Whether the list is sorted newest first, not by name.
+    narrow : bool
+        Whether the window is too narrow for the MODIFIED column.
+    """
+    if narrow:
+        name = "NAME · newest ▾" if newest else "NAME ▾"
+        return Text(f"{set_cell_size(name, NAME_CELLS)} {'SIZE':>5}", "dim")
+    name, when = ("NAME", "MODIFIED ▾") if newest else ("NAME ▾", "MODIFIED")
+    return Text(f"{set_cell_size(name, NAME_CELLS)} {'SIZE':>5} {when:>10}", "dim")
 
 
-def _row(entry, now=None):
-    """A file's line in the list: name, size, when it changed."""
+def _row(entry, now=None, narrow=False):
+    """A file's line in the list: name, size and, with room, when it changed."""
     if entry.get("up"):
         return Text("../", style="bold")
     if entry["dir"]:
         return Text(set_cell_size(entry["name"] + "/", NAME_CELLS), style="bold")
     style = "dim" if entry["name"].startswith(".") else _KIND_STYLE[kind(entry["name"])]
+    facts = f" {_size(entry['size']):>5}"
+    if not narrow:
+        facts += f" {_mtime(entry['mtime'], now):>10}"
     return Text.assemble(
-        (set_cell_size(entry["name"], NAME_CELLS), style),
-        (f" {_size(entry['size']):>5} {_mtime(entry['mtime'], now):>10}", "dim"),
-        no_wrap=True,
+        (set_cell_size(entry["name"], NAME_CELLS), style), (facts, "dim"), no_wrap=True
     )
 
 
-def count(entries, shown):
-    """ "24 items · 3 not shown" for a folder's entries and how many are listed."""
-    n = len(shown)
-    text = f"{n} item{'' if n == 1 else 's'}"
-    rest = len(entries) - n
-    return f"{text}  ·  {rest} not shown" if rest else text
+def count(total, listed, matching=None):
+    """What the frame says of a folder: how many, and why some don't show.
+
+    Parameters
+    ----------
+    total : int
+        Everything in the folder.
+    listed : int
+        What the list holds without a filter (hidden files or not).
+    matching : int, optional
+        With a filter on: how many of those match it.
+
+    Returns
+    -------
+    str
+        ``"24 items"``, ``"24 items  ·  3 hidden"`` or ``"2 of 24"``.
+    """
+    if matching is not None:
+        return f"{matching} of {listed}"
+    text = f"{listed} item{'' if listed == 1 else 's'}"
+    hidden = total - listed
+    return f"{text}  ·  {hidden} hidden" if hidden else text
 
 
 def pan(view, dx, dy):
@@ -121,6 +149,6 @@ class FilterBox(Input):
     """The ``/`` filter: escape clears it, down or enter goes back to the list."""
 
     BINDINGS = [
-        Binding("down", "screen.filter_done", "to the list", key_display="↓ ⏎"),
-        Binding("escape", "screen.filter_clear", "clear the filter"),
+        Binding("down", "screen.filter_done", "list", key_display="⏎"),
+        Binding("escape", "screen.filter_clear", "clear"),
     ]
