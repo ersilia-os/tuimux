@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Downloads work again.** In v0.7.0, `d` in the file browser crashed the dashboard: one line still looked for a setting where it no longer lives. A test now catches this kind of leftover.
+
 ## v0.7.0 — 2026-12-15
 
 - **Shorter dialogs.** The routine form asks for less: the SSH login and the “done?” box leave it (both stay in `routines.toml`), the tools box shows only for an allow list, and the line about `claude` shows only when something is wrong. Menus, confirmations and prompts lose their explanations, one action has one name (`close`, `detach`, `SSH user`), and the help screens use a few words per key. (#62)

@@ -209,3 +209,11 @@ def test_clipboard_command_and_key_help(monkeypatch):
     listed = " ".join(key for _, rows in keys.BROWSER for key, _ in rows)
     for key in ("[", "]", "g", "~", "s", ".", "space", "d", "o", "c", "t", "?"):
         assert key in listed.split()
+
+
+def test_downloads_go_to_the_folder_you_set(monkeypatch):
+    # the setting is read where settings live (a stale reference crashed `d`)
+    monkeypatch.delenv("TUIMUX_DOWNLOADS", raising=False)
+    assert files.downloads_dir() == os.path.expanduser("~/Downloads")
+    monkeypatch.setenv("TUIMUX_DOWNLOADS", "~/elsewhere")
+    assert files.downloads_dir() == os.path.expanduser("~/elsewhere")
