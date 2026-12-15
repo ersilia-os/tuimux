@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.7.1 — 2026-12-15
 
-- **A cleaner file browser.** The title shows `~/…`, the line above the preview no longer repeats the size and date beside it, the count says why files don't show (`11 items · 6 hidden`, `2 of 11` with a filter), the messages and the footer use fewer words, and a narrow window gives the preview the room of the MODIFIED column.
-- **An offline computer looks the same in both panels.** In the routines panel it is gray with a hollow dot, as in the sessions table.
-- **Downloads work again.** In v0.7.0, `d` in the file browser crashed the dashboard: one line still looked for a setting where it no longer lives. A test now catches this kind of leftover.
+- **Downloads work again.** In v0.7.0, `d` in the file browser crashed the dashboard: one line still looked for a setting where it no longer lives. A test now catches this kind of leftover. (#64)
+- **A cleaner file browser.** The title shows `~/…`, the line above the preview no longer repeats the size and date beside it, the count says why files don't show (`11 items · 6 hidden`, `2 of 11` with a filter), the messages and the footer use fewer words, and a narrow window gives the preview the room of the MODIFIED column. (#65)
+- **An offline computer looks the same in both panels.** In the routines panel it is gray with a hollow dot, as in the sessions table. (#65)
 
 ## v0.7.0 — 2026-12-15
 
