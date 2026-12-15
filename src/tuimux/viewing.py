@@ -34,10 +34,15 @@ class Viewing:
     def _head(self):
         entry = self._cur()
         if entry is None or entry["dir"]:
-            name = "" if entry is None else entry["name"] + "/"
+            # nothing matches the filter: the ".." left in the list isn't the news
+            lone = entry is None or (self._needle and len(self._rows) == 1)
+            name = "" if lone else entry["name"] + "/"
             self.query_one("#file-head", Static).update(Text(name, style="bold"))
             return
-        facts = [_size(entry["size"]), f"changed {_mtime(entry['mtime'])}"]
+        # beside the list, its size and date are already on its row
+        facts = []
+        if self._full:
+            facts = [_size(entry["size"]), _mtime(entry["mtime"])]
         if self._on_picture():
             facts.append("{}×{} px".format(*self._source.true_size))
             if self._view[0] > 1:
@@ -84,8 +89,7 @@ class Viewing:
         if entry["dir"]:
             self._want = ""
             self.reader.abandon("")
-            what = "The folder above." if entry.get("up") else "A folder."
-            self._say(f"{what} Press enter to open it.")
+            self._say("")  # its name says it; the footer says enter opens it
             return
         self._want = self._join(entry)
         self.reader.abandon(self._want)
@@ -123,7 +127,7 @@ class Viewing:
         if have is not None:
             self._pictured(path, have)
         elif self._waits_for_enter(entry):
-            self._details("A large picture. Press enter to load it.")
+            self._details("A large picture. enter loads it.")
             return
         if (have is None or have.stage == SMALL) and path not in self._loading:
             self._load(entry, path, self._need())
@@ -142,11 +146,11 @@ class Viewing:
         if kind == "error":
             self._details(text)
         elif kind == "binary":
-            self._details("No preview for this kind of file. Press o to open it.")
+            self._details("No preview. o opens it.")
         else:
             complete = entry["size"] <= len(text.encode())
             shown, wraps = previews.build(entry["name"], text, complete)
-            state = "" if complete else "the start of the file"
+            state = "" if complete else "the start"
             self._say(shown, state=state, wraps=wraps)
 
     # ---- pictures ----

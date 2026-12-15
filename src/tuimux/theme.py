@@ -347,6 +347,7 @@ APP_CSS = """
     #files Footer { background: $panel; }
     #files-body { height: 1fr; padding: 0 1 1 1; }
     #files-left { width: 46; height: 1fr; }
+    #files.-narrow #files-left { width: 35; }
     #file-columns { height: 1; margin-bottom: 1; }
     #file-list { height: 1fr; border: none; background: $panel; padding: 0; }
     #file-list > .option-list--option-highlighted { background: $primary 20%; }

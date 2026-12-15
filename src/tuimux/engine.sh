@@ -731,6 +731,7 @@ remote_path() {
 # ls: the folder's real path, then type|size|mtime|./name per entry (the name
 # last: it may hold a "|"). stat's flags differ between GNU and BSD (macOS).
 REMOTE_LS='printf "__DIR__ %s\n" "$(pwd -P)"
+printf "__HOME__ %s\n" "$(cd "$HOME" 2>/dev/null && pwd -P)"
 if stat -c %s . >/dev/null 2>&1; then o=-c f="%F|%s|%Y|%n"; else o=-f f="%HT|%z|%m|%N"; fi
 find . -mindepth 1 -maxdepth 1 -exec stat -L "$o" "$f" {} + 2>/dev/null | head -n 5000'
 # head: the start of a text file, or __BIN__ when its first bytes hold a NUL.

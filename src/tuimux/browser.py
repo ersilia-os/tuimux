@@ -16,13 +16,14 @@ from textual.widgets.option_list import Option
 
 from . import file_list, images, keys
 from .file_list import UP, FileList, FilterBox, _row, pan
-from .files import LIST_LIMIT, Reader, arrange, parent
+from .files import LIST_LIMIT, Reader, arrange, parent, tilde
 from .picture import Picture
 from .screens import GoTo, Help
 from .transfers import Transfers
 from .viewing import HOME_VIEW, Viewing
 
 RECENT = 8  # folders the "go to" list remembers
+NARROW = 90  # under this many columns the list gives up its MODIFIED column
 
 
 class FileBrowser(Viewing, Transfers, ModalScreen[None]):
@@ -42,13 +43,13 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
 
     # The footer shows the few keys you need every time; ? lists them all.
     BINDINGS = [
-        Binding("space", "look", "quick look"),
-        Binding("backspace", "up", "up a folder", key_display="⌫"),
+        Binding("space", "look", "look"),
+        Binding("backspace", "up", "up", key_display="⌫"),
         Binding("slash", "filter", "filter", key_display="/"),
         Binding("plus", "zoom(1)", "zoom in", key_display="+"),
         Binding("minus", "zoom(-1)", "zoom out", key_display="-"),
         Binding("d", "download", "download"),
-        Binding("o", "open_app", "open in its app"),
+        Binding("o", "open_app", "open in app"),
         Binding("question_mark", "help", "all keys", key_display="?"),
         Binding("escape", "back", "back"),
         Binding("enter", "open", show=False),
@@ -83,7 +84,7 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
         self._home = ""  # what "~" turned out to be
         self._all = []  # everything in it
         self._rows = []  # what the list shows, in order
-        self._hidden = self._newest = self._full = False
+        self._hidden = self._newest = self._full = self._narrow = False
         self._needle = ""  # the / filter
         self._counted = ""  # "24 items · 3 not shown"
         self._ls_token = 0  # bumped per listing / preview: late answers are dropped
@@ -131,6 +132,7 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
     def on_mount(self):
         """Focus the list and read the starting folder."""
         self.query_one(Picture).display = False
+        self._fit()
         self.query_one(FileList).focus()
         self._open(self._start)
 
@@ -141,9 +143,26 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
             self._restore()
             self._restore = None
 
+    def on_resize(self, _event):
+        """Give the preview room when the window gets narrow."""
+        self._fit()
+
+    def _fit(self):
+        narrow = self.app.size.width < NARROW
+        self.query_one("#files").set_class(narrow, "-narrow")
+        self._columns(narrow)
+        if narrow != self._narrow:
+            self._narrow = narrow
+            if self.path:
+                self._refill()
+
+    def _columns(self, narrow):
+        header = file_list.header(self._newest, narrow)
+        self.query_one("#file-columns", Static).update(header)
+
     # ---- folders ----
     def _title(self, loading=False):
-        parts = [self.host, self.path or self._start]
+        parts = [self.host, tilde(self.path, self.reader.home) or self._start]
         if len(self._all) >= LIST_LIMIT:
             parts.append(f"the first {LIST_LIMIT:,} shown")
         if loading:
@@ -204,10 +223,15 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
     def _fill(self, select=""):
         shown = arrange(self._all, self._hidden, self._newest, self._needle)
         self._rows = ([UP] if self.path != "/" else []) + shown
-        self._counted = file_list.count(self._all, shown)
+        listed = shown
+        if self._needle:
+            listed = arrange(self._all, self._hidden, self._newest, "")
+        self._counted = file_list.count(
+            len(self._all), len(listed), len(shown) if self._needle else None
+        )
         self._note()
         lst = self.query_one(FileList)
-        lst.set_options([Option(_row(e)) for e in self._rows])
+        lst.set_options([Option(_row(e, narrow=self._narrow)) for e in self._rows])
         names = [e["name"] for e in self._rows]
         select = select or self._cursor.get(self.path, "")
         if select in names:
@@ -215,9 +239,9 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
         elif self._rows:
             lst.highlighted = min(1, len(self._rows) - 1) if self.path != "/" else 0
         if not shown:
-            why = "Nothing here matches." if self._needle else "This folder is empty."
+            why = "No match." if self._needle else "Empty."
             if self._all and not self._needle:
-                why = "Only hidden files here. Press . to show them."
+                why = "Only hidden files. . shows them."
             self._say(why)
 
     def _refill(self):
@@ -293,8 +317,9 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
         recent = [p for p in reversed(self._trail) if p != self.path]
         recent = list(dict.fromkeys(recent))[:RECENT]
         places = [("Home", "~"), ("/", "/")]
-        places += [(f"{name}  ·  {folder}", folder) for name, folder in self.places]
-        places += [(f"recent  ·  {p}", p) for p in recent]
+        home = self.reader.home
+        places += [(f"{name}  ·  {tilde(f, home)}", f) for name, f in self.places]
+        places += [(f"recent  ·  {tilde(p, home)}", p) for p in recent]
         self.app.push_screen(GoTo(places), lambda path: path and self._open(path))
 
     def action_reload(self):
@@ -309,7 +334,7 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
     def action_sort(self):
         """Switch between sorting by name and newest first."""
         self._newest = not self._newest
-        self.query_one("#file-columns", Static).update(file_list.header(self._newest))
+        self._columns(self._narrow)
         self._refill()
 
     def action_arrow(self, dx, dy):
@@ -362,10 +387,10 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
             self._view = HOME_VIEW
             if self._on_picture():
                 self.query_one(Picture).show(self._source, self._view)
-            self._head()
             self.query_one(FileList).focus()
         elif self._on_picture():
             self._fetch_ahead()
+        self._head()  # on its own, the file's line also says its size and date
         self.refresh_bindings()
 
     # ---- the / filter ----

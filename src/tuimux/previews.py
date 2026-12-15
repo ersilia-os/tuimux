@@ -73,6 +73,6 @@ def build(name, text, complete=True):
         except ValueError:
             pass
     if not text.strip():
-        return Text("An empty file.", style="dim"), True
+        return Text("Empty.", style="dim"), True
     lexer = Syntax.guess_lexer(name, code=text)
     return Syntax(text, lexer, theme="ansi_dark", background_color="default"), False

@@ -169,7 +169,9 @@ def test_routine_row_blinks_only_when_an_open_run_wants_you():
     assert "blink" not in _cell_styles(cells[2])
     assert a._pending_routines(app.time.time()) == {}
     header = a._host_header_row("box")
-    assert _cell_text(header[0]) == "○ box" and "#ff9e64" in _cell_styles(header[0])
+    # gray while it is off, as in the sessions table: not its own colour
+    assert _cell_text(header[0]) == "○ box"
+    assert "#ff9e64" not in _cell_styles(header[0])
     assert _cell_text(header[1]) == "offline"
     calm = _routine_app(sessions=[], since=app.time.time())  # just scheduled
     assert "blink" not in _cell_styles(calm._routine_row(calm._routines[0], 0)[2])
@@ -469,3 +471,11 @@ def test_each_computer_ends_with_a_new_routine_row():
     assert _cell_text(rows[-1][0]).strip() == "＋ new routine"
     a._rmeta, a._rtable = meta, SimpleNamespace(cursor_row=2)
     assert a._cur_routine() is None  # nothing to run, edit or delete on it
+
+
+def test_an_offline_computer_is_gray_with_a_hollow_dot_as_in_the_sessions_table():
+    a = _routine_app(reachable=False)
+    name = a._host_header_row("box")[0]
+    assert _cell_text(name).startswith("○ ") and name[1][1] == "dim"
+    up = _routine_app(sessions=[])._host_header_row("box")[0]
+    assert _cell_text(up).startswith("● ") and "bold" in up[1][1]
