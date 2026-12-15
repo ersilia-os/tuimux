@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 
 from . import hosts, remote
+from .config import setting
 
 LIST_TIMEOUT = 20
 FETCH_TIMEOUT = 120
@@ -118,7 +119,7 @@ def unique_path(folder, name):
 
 def downloads_dir():
     """Where downloads go: ``TUIMUX_DOWNLOADS``, else ``~/Downloads``."""
-    return os.path.expanduser(hosts._setting("TUIMUX_DOWNLOADS", "~/Downloads"))
+    return os.path.expanduser(setting("TUIMUX_DOWNLOADS", "~/Downloads"))
 
 
 def opened_path(host, path):
