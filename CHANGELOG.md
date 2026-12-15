@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The file browser's footer fits an 80-column window.** In a narrow window its keys stand closer together, and `o open in app` is now `o app`.
+
 ## v0.7.1 — 2026-12-15
 
 - **Downloads work again.** In v0.7.0, `d` in the file browser crashed the dashboard: one line still looked for a setting where it no longer lives. A test now catches this kind of leftover. (#64)
