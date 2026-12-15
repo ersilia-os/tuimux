@@ -49,7 +49,7 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
         Binding("plus", "zoom(1)", "zoom in", key_display="+"),
         Binding("minus", "zoom(-1)", "zoom out", key_display="-"),
         Binding("d", "download", "download"),
-        Binding("o", "open_app", "open in app"),
+        Binding("o", "open_app", "app"),
         Binding("question_mark", "help", "all keys", key_display="?"),
         Binding("escape", "back", "back"),
         Binding("enter", "open", show=False),
@@ -150,6 +150,8 @@ class FileBrowser(Viewing, Transfers, ModalScreen[None]):
     def _fit(self):
         narrow = self.app.size.width < NARROW
         self.query_one("#files").set_class(narrow, "-narrow")
+        # and the footer's keys stand closer, so they all fit
+        self.query_one(Footer).compact = narrow
         self._columns(narrow)
         if narrow != self._narrow:
             self._narrow = narrow
