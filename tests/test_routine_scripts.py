@@ -202,6 +202,7 @@ def _engine_text(call):
 def test_unattended_run_shows_activity_and_fails_on_refused_tools():
     script = _engine_text("unattended_run t '' auto")
     assert "--permission-mode auto" in script
+    assert 'start with \\"FAILED: \\"' in script  # Claude is told how to fail
     listed = _engine_text("unattended_run t Read list")
     assert "--permission-mode dontAsk --allowedTools 'Read'" in listed
     show = _engine_text('printf "%s\\n" "$SHOW_ACTIVITY"')
@@ -232,8 +233,8 @@ def test_unattended_run_shows_activity_and_fails_on_refused_tools():
             open(path, "w").write("#!/bin/sh\n" + body + "\n")
             os.chmod(path, 0o755)
 
-        def run(denials, formatter=True):
-            end = {"type": "result", "result": "3 emails triaged"}
+        def run(denials, formatter=True, last="3 emails triaged"):
+            end = {"type": "result", "result": last}
             end["permission_denials"] = denials
             with open(os.path.join(d, "stream"), "w") as f:
                 f.write("".join(json.dumps(e) + "\n" for e in [*events, end]))
@@ -260,11 +261,17 @@ def test_unattended_run_shows_activity_and_fails_on_refused_tools():
         assert code == str(routine_cells.REFUSED_EXIT)
         assert outcome == "Tools refused: Bash, Write x2"
         assert "counts as failed" in out
+        # Claude says it couldn't do the job: the run fails, and says why
+        out, code, outcome = run([], last="**FAILED:** Gmail was not available")
+        assert code == str(routine_cells.UNABLE_EXIT)
+        assert outcome == "Gmail was not available"
+        assert "counts as failed" in out
         out, code, outcome = run([], formatter=False)  # only the plain answer
         assert "its answer shows when it ends" in out
         assert (code, outcome) == ("0", "3 emails triaged")
     # THIS RUN says why
     assert routine_cells._how(routine_cells.REFUSED_EXIT) == " · tools refused"
+    assert routine_cells._how(routine_cells.UNABLE_EXIT) == " · couldn't do it"
     assert routine_cells._how(1) == ""
 
 

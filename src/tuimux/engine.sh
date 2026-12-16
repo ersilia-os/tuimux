@@ -1764,7 +1764,10 @@ EOF
 # ones are refused. Anything else is "don't ask" mode: every tool outside
 # <allow> (and the allow rules of ~/.claude/settings.json) is refused. A run
 # that ends well but had tools refused did not do its job, so it exits with
-# REFUSED_EXIT and its outcome names the tools.
+# REFUSED_EXIT and its outcome names the tools. Claude is told to start its
+# last line with "FAILED:" when it could not do the job (say a connector it
+# needs is missing): that run exits with UNABLE_EXIT, and its outcome is that
+# line without the marker. It is not tried again: a retry won't fix it.
 #
 # A run can start on a computer with no network: a sleeping Mac wakes for a
 # few seconds now and then, long enough for tuimux to start what is due. So
@@ -1774,6 +1777,7 @@ EOF
 # <name>.exit is written only at the very end: it is how tuimux tells a
 # finished run from one that is waiting or working.
 REFUSED_EXIT=77   # routine_cells.REFUSED_EXIT is the same number
+UNABLE_EXIT=78    # routine_cells.UNABLE_EXIT is the same number
 unattended_run() {
   local name="$1" allow="$2" session="${4:-}" mode=dontAsk tools="" close=":"
   [ "${3:-}" = auto ] && mode=auto
@@ -1819,6 +1823,12 @@ if [ "\$code" = 0 ] && [ -s "\$d/$name.denied" ]; then
   echo "Tools refused: \$refused" | cut -c1-200 > "\$d/$name.outcome"
   echo
   echo "Claude was refused these tools, so the run counts as failed: \$refused"
+elif [ "\$code" = 0 ] && grep -qiE '^[*_ ]*failed:' "\$d/$name.outcome"; then
+  code=$UNABLE_EXIT
+  sed -E 's/^[*_ ]*[Ff][Aa][Ii][Ll][Ee][Dd]:[*_ ]*//' "\$d/$name.outcome" > "\$d/$name.outcome.tmp" &&
+    mv "\$d/$name.outcome.tmp" "\$d/$name.outcome"
+  echo
+  echo "Claude couldn't do this routine's job, so the run counts as failed."
 fi
 rm -f "\$d/$name.denied"
 echo "\$code" > "\$d/$name.exit"
@@ -1838,7 +1848,8 @@ unattended_instruction() {
     "This is the tuimux routine \\\"$1\\\", running unattended on a schedule: nobody will read or answer questions until it has finished." \
     "Never ask the user anything; make sensible choices and note them." \
     "If a tool is denied, skip that step and say so." \
-    "End your final message with ONE short line saying what this run produced (e.g. \\\"12 new papers, 3 flagged for the Hub\\\")."
+    "End your final message with ONE short line saying what this run produced (e.g. \\\"12 new papers, 3 flagged for the Hub\\\")." \
+    "If you could not do what this routine is for (a connector, tool, file or data it needs is missing), make that final line start with \\\"FAILED: \\\" and say why."
 }
 
 # What a routine's claude is told about finishing: ask, and on "yes" close its

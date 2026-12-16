@@ -42,11 +42,13 @@ def _routine_detail(r, entry=None, failed="", now=None):
 
 
 REFUSED_EXIT = 77  # a run that ended well but had tools refused (engine.sh)
+UNABLE_EXIT = 78  # Claude said it couldn't do the job (engine.sh)
+_WHY = {REFUSED_EXIT: "tools refused", UNABLE_EXIT: "couldn't do it"}
 
 
 def _how(exit_code):
     """What follows "failed <when>" in THIS RUN: why, when tuimux knows."""
-    return " · tools refused" if exit_code == REFUSED_EXIT else ""
+    return f" · {_WHY[exit_code]}" if exit_code in _WHY else ""
 
 
 def _append_latest(body, r, run, failed, now):
@@ -61,7 +63,7 @@ def _append_latest(body, r, run, failed, now):
         body.append(f"started {_ago(now - run['start'])}, not done yet", "dim")
         return
     if run.get("exit"):
-        why = "tools refused" if run["exit"] == REFUSED_EXIT else f"exit {run['exit']}"
+        why = _WHY.get(run["exit"], f"exit {run['exit']}")
         body.append(f"failed ({why})", RED)
         if run["outcome"]:
             body.append(f": {run['outcome']}", "dim")
