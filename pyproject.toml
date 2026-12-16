@@ -27,7 +27,7 @@ classifiers = [
 dependencies = ["textual==8.2.8", "rich==15.0.0"]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "ruff==0.17.6"]
+dev = ["pytest==9.2.0", "ruff==0.17.7"]
 
 [project.scripts]
 tuimux = "tuimux.cli:main"
