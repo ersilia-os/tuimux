@@ -1603,10 +1603,10 @@ write_file_script() {
 # unattended_run): nobody is asked anything, and <permissions> says what it
 # may do ("auto": Claude Code's auto mode; "list": only the tools in <allow>).
 # An interactive routine first waits for the network (interactive_wait),
-# then starts claude. An unattended session stays when claude is done, so the
-# output can be read at any time; the next run (or you) closes it. A finished
-# run is told from a working one by its <name>.exit file, which only a finished
-# run has.
+# then starts claude. An unattended session closes itself when its run
+# succeeds; a failed one stays so the error can be read, until the next run
+# (or you) closes it. A finished run is told from a working one by its
+# <name>.exit file, which only a finished run has.
 launch_script() {
   local session="$1" folder="$2" name="$3" host="$4" login="$5" ask="${6:-0}"
   local unattended="${7:-0}" allow="${8:-}" perms="${9:-list}"
@@ -1617,11 +1617,11 @@ launch_script() {
   dir="$(remote_path "$folder")"
   pfile="$RDIR/$name.prompt"
   if [ "$unattended" = 1 ]; then
-    writes="$(write_file_script "$RDIR/$name.run.sh" TUIMUX_RUN_SCRIPT "$(unattended_run "$name" "$allow" "$perms")")
+    writes="$(write_file_script "$RDIR/$name.run.sh" TUIMUX_RUN_SCRIPT "$(unattended_run "$name" "$allow" "$perms" "$session")")
 $(write_file_script "$RDIR/show.py" TUIMUX_SHOW_SCRIPT "$SHOW_ACTIVITY")"
-    # sh runs it whatever the login shell is; the session stays after it
+    # sh runs it whatever the login shell is; it closes the session on success
     claude_cmd="sh \"$RDIR/$name.run.sh\""
-    # the last run's session, left open to be read, makes way for this one
+    # the last run's session, left open after a failure, makes way for this one
     replace="[ -f \"$RDIR/$name.exit\" ] && tmux kill-session -t $(sh_quote "=$session") 2>/dev/null"
   else
     claude_cmd="claude \"\$(cat \"$pfile\")\""
@@ -1755,8 +1755,10 @@ EOF
 # claude in print mode, its activity shown in the session (SHOW_ACTIVITY; a
 # computer with no python3 shows only the final answer) and kept in
 # <name>.log; then its exit code and last line go to <name>.exit and
-# <name>.outcome for tuimux to read, and a closing line says the session stays
-# open. Args: <name> <allow> <permissions>.
+# <name>.outcome for tuimux to read. A run that succeeds then closes its own
+# session <session> (tuimux sees it gone and reads those files); a failed one
+# stays open so its error can be read. Args: <name> <allow> <permissions>
+# <session>.
 #
 # <permissions> "auto" runs claude in auto mode: safe actions go ahead, risky
 # ones are refused. Anything else is "don't ask" mode: every tool outside
@@ -1773,9 +1775,10 @@ EOF
 # finished run from one that is waiting or working.
 REFUSED_EXIT=77   # routine_cells.REFUSED_EXIT is the same number
 unattended_run() {
-  local name="$1" allow="$2" mode=dontAsk tools=""
+  local name="$1" allow="$2" session="${4:-}" mode=dontAsk tools="" close=":"
   [ "${3:-}" = auto ] && mode=auto
   [ -n "$allow" ] && tools=" --allowedTools $(sh_quote "$allow")"
+  [ -n "$session" ] && close="tmux kill-session -t $(sh_quote "=$session") 2>/dev/null"
   cat <<EOF
 d="$RDIR"
 echo "tuimux routine $name: unattended, started \$(date +%H:%M). Log: \$d/$name.log"
@@ -1820,7 +1823,12 @@ fi
 rm -f "\$d/$name.denied"
 echo "\$code" > "\$d/$name.exit"
 echo
-echo "tuimux routine $name: finished at \$(date +%H:%M) (exit \$code). This session stays open until its next run; close it when you have read it."
+if [ "\$code" = 0 ]; then
+  echo "tuimux routine $name: finished at \$(date +%H:%M)."
+  $close
+else
+  echo "tuimux routine $name: failed at \$(date +%H:%M) (exit \$code). This session stays open so you can read it; the next run, or d, closes it."
+fi
 EOF
 }
 

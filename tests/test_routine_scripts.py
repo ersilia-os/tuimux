@@ -92,7 +92,7 @@ def test_ask_done_hands_claude_the_finish_instruction_separately():
     assert "--append-system-prompt" not in plain and "Done with" not in plain
 
 
-def test_unattended_routine_runs_claude_in_print_mode_and_stays_open():
+def test_unattended_routine_runs_claude_in_print_mode_and_closes_on_success():
     out = subprocess.run(
         ["bash", hostmod.ENGINE, "__remote", "launch", "routine-t", "~", "t", "h", "u"]
         + ["1", "1", "Read,Bash(gh *)"],
@@ -101,9 +101,12 @@ def test_unattended_routine_runs_claude_in_print_mode_and_stays_open():
         text=True,
     ).stdout
     typed = next(ln for ln in out.splitlines() if " -l " in ln)
-    # the session stays when the run ends, so it can be opened at any time
     assert typed.rstrip().endswith("t.run.sh\"'") and "exit" not in typed
-    assert "This session stays open" in out
+    # a run that succeeds closes its session, once its exit file is written;
+    # a failed one stays open so its error can be read
+    kill = out.index("tmux kill-session -t '=routine-t'", out.index('> "$d/t.exit"'))
+    assert 'if [ "$code" = 0 ]; then' in out[out.index('> "$d/t.exit"') : kill]
+    assert "This session stays open so you can read it" in out
     # the last run's session, finished, makes way; a working one never does
     first = out.splitlines()[0]
     assert 't.exit" ] && tmux kill-session' in first
