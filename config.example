@@ -124,3 +124,11 @@
 # How long a resumed/lost "reconcile" verdict stays shown after a host flaps
 # back online (seconds).
 # TUIMUX_RECONCILE_TTL=30
+
+# Command that opens a link on this computer (the `l` key in the dashboard).
+# Default: the first of open, xdg-open, wslview, termux-open-url; with none of
+# them the link is copied to the clipboard instead.
+# TUIMUX_OPEN_CMD="open -a Firefox"
+
+# How many lines of a pane's scrollback `l` searches for links.
+# TUIMUX_LINKS_LINES=500

@@ -52,6 +52,7 @@ DASHBOARD = (
             ("d", "detach: it keeps running"),
             ("x", "close"),
             ("b", "files"),
+            ("l", "open a link from the pane"),
             ("o", "everyone's computers, or yours"),
         ),
     ),

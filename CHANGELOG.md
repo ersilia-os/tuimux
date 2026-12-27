@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Open a link from a session.** `l` (or `space` › `open a link`) lists the links in the session's pane and opens the one you pick in this computer's browser, even when the session runs on another computer. `TUIMUX_OPEN_CMD` chooses the opener and `TUIMUX_LINKS_LINES` how far back to look. Sessions also pass OSC 8 links to your terminal (tmux 3.4 or later).
+
 ## v0.7.1 — 2026-12-15
 
 - **Downloads work again.** In v0.7.0, `d` in the file browser crashed the dashboard: one line still looked for a setting where it no longer lives. A test now catches this kind of leftover. (#64)
