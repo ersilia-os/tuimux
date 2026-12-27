@@ -5,12 +5,14 @@ import subprocess
 import tempfile
 import time
 
+from rich.text import Text
 from textual import work
 
 from . import keys
 from .browser import FileBrowser
 from .config import ACTION_TIMEOUT, HOSTS_TIMEOUT
-from .hosts import _ENV, ENGINE, _run, host_action
+from .hosts import _ENV, ENGINE, _run, host_action, host_read
+from .links import find_urls
 from .screens import (
     Ask,
     Confirm,
@@ -47,6 +49,7 @@ def _session_options(meta):
         ("↵  go to its tab" if opened else "↵  open in a tab", "open"),
         ("⊕  open in a window", "window"),
         ("✎  rename", "rename"),
+        ("⧉  open a link", "links"),
     ]
     if opened:  # only meaningful when it's actually open
         opts.append(("⏏  detach", "detach"))
@@ -83,7 +86,16 @@ def _machine_options(meta):
 
 # The keys that act on the sessions table: they don't apply, and leave the
 # footer, while the routines panel has focus.
-SESSION_KEYS = {"menu", "rename", "detach", "browse", "close", "filter", "next_waiting"}
+SESSION_KEYS = {
+    "menu",
+    "rename",
+    "detach",
+    "browse",
+    "links",
+    "close",
+    "filter",
+    "next_waiting",
+}
 
 
 class SessionActions:
@@ -169,6 +181,7 @@ class SessionActions:
             "rename": self.action_rename,
             "detach": self.action_detach,
             "fit": self.action_fit,
+            "links": self.action_links,
             "close": self.action_close,
             "open": self.action_open,
         }
@@ -259,6 +272,67 @@ class SessionActions:
         m = self._cur()
         if m and m["action"] == "attach":
             self._act("fit", m["host"], m.get("login", ""), m["session"])
+
+    def action_links(self):
+        """List the links in the highlighted session's pane; open one here."""
+        m = self._cur()
+        if m and m["action"] == "attach":
+            self._find_links(m["host"], m.get("login", ""), m["session"])
+
+    @work(thread=True, exclusive=True, group="links")
+    def _find_links(self, host, login, session):
+        # Read the pane (scrollback, wrapped lines joined) on its own host, then
+        # let the user pick: a click that fails in a remote terminal becomes
+        # opening the URL on THIS computer.
+        text = host_read("links", host, login, session)
+        if text is None:
+            self.call_from_thread(
+                self.notify, f"couldn't read {host}", severity="error"
+            )
+            return
+        urls = find_urls(text)
+        if not urls:
+            self.call_from_thread(self.notify, f"no links in {session}")
+        elif len(urls) == 1:
+            self._open_url(urls[0])
+        else:
+            self.call_from_thread(self._pick_link, session, urls)
+
+    def _pick_link(self, session, urls):
+        options = [(Text(u, no_wrap=True, overflow="ellipsis"), u) for u in urls]
+
+        def chosen(url):
+            if url:
+                self._open_link(url)
+
+        self.push_screen(Menu(f"links in {session}", options), chosen)
+
+    @work(thread=True, group="openurl")
+    def _open_link(self, url):
+        self._open_url(url)
+
+    def _open_url(self, url):
+        # Opens on this computer. With no opener at all (a bare server) the URL
+        # goes to the clipboard instead, which reaches the terminal over OSC 52.
+        res = subprocess.run(
+            ["bash", ENGINE, "__openurl", url],
+            env=_ENV,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=SPAWN_TIMEOUT,
+        )
+        if res.returncode == 0:
+            self.call_from_thread(self.notify, f"opened {url}", timeout=3)
+        elif res.returncode == 3:
+            self.call_from_thread(self.copy_to_clipboard, url)
+            self.call_from_thread(self.notify, f"no browser opener; copied {url}")
+        else:
+            err = res.stderr.decode(errors="replace").strip().splitlines()
+            self.call_from_thread(
+                self.notify,
+                _ANSI.sub("", err[-1]) if err else "failed",
+                severity="error",
+            )
 
     def action_close(self):
         """Close the highlighted session, after asking."""

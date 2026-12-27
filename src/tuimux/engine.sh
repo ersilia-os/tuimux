@@ -294,10 +294,13 @@ host_color() {
 # scrollback and selects text — without it, being wrapped in tmux hides the
 # terminal's own scrollback and scrolling does nothing. (Hold Shift to bypass
 # tmux and use the terminal's native selection.) `tuimux mouse off` on this
-# computer turns it off, for every session opened from here. Kept in one place
+# computer turns it off, for every session opened from here. The `hyperlinks`
+# terminal feature lets OSC 8 links reach your local terminal, so you can Cmd+click
+# them from a remote pane (tmux >= 3.4; -q ignores it on older tmux, and the fixed
+# array index keeps repeated attaches from piling up entries). Kept in one place
 # so the attach, new, and routine paths can't drift apart.
 tmux_opts() {
-  printf '%s' "set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; set -g mouse $(mouse_state) \\; "
+  printf '%s' "set -g set-titles on \\; set -g set-titles-string '#S · #W' \\; set -g mouse $(mouse_state) \\; set -sq 'terminal-features[100]' '*:hyperlinks' \\; "
 }
 
 # tmux commands that tint the status bar with the host's accent + a name label,
@@ -810,6 +813,9 @@ remote_script() {
     probe)  printf '%s' "$REMOTE_PROBE" ;;
     capacity) printf '%s' "$REMOTE_CAPACITY" ;;
     peek)   printf "tmux capture-pane -p -e -t '%s' 2>/dev/null" "${1:-}" ;;
+    # the pane's text with its scrollback, wrapped lines joined (-J) so a long URL
+    # stays in one piece; no colour escapes. The dashboard's `l` key reads it.
+    links)  printf "tmux capture-pane -p -J -S -%s -t '%s' 2>/dev/null" "${TUIMUX_LINKS_LINES:-500}" "${1:-}" ;;
     detach) printf "tmux detach-client -s '%s' 2>/dev/null" "${1:-}" ;;
     kill)   printf "tmux kill-session -t '%s' 2>/dev/null" "${1:-}" ;;
     rename) printf "tmux rename-session -t '%s' '%s'" "${1:-}" "${2:-}" ;;
@@ -975,14 +981,30 @@ detach_session() {
   rssh_as "$login" "$host" "$(remote_script detach "$session")"
 }
 
+# Open a URL in THIS computer's browser (never the remote's). TUIMUX_OPEN_CMD wins,
+# else the first opener found: open (macOS), xdg-open (Linux), wslview (WSL),
+# termux-open-url (Android). Exits 3 when there is none, so the dashboard can
+# copy the URL instead. Only web/mail schemes: nothing from a pane's text is run.
+open_url() {
+  local url="${1:-}" cmd=()
+  case "$url" in
+    http://*|https://*|ftp://*|mailto:*) ;;
+    *) err "not a web link: $url"; return 1 ;;
+  esac
+  if [ -n "${TUIMUX_OPEN_CMD:-}" ]; then read -ra cmd <<<"$TUIMUX_OPEN_CMD"
+  else
+    local c
+    for c in open xdg-open wslview termux-open-url; do
+      have "$c" && { cmd=("$c"); break; }
+    done
+  fi
+  [ "${#cmd[@]}" -gt 0 ] || { err "no browser opener found (set TUIMUX_OPEN_CMD)"; return 3; }
+  "${cmd[@]}" "$url"
+}
+
 # Open the Tailscale admin console (machines page) in the default browser —
 # handy for checking online/DNS/ACL state when a host shows up as "no ssh".
-open_console() {
-  local url="https://login.tailscale.com/admin/machines"
-  if have open; then open "$url"
-  elif have xdg-open; then xdg-open "$url"
-  else err "no browser opener found (need 'open' or 'xdg-open')"; fi
-}
+open_console() { open_url "https://login.tailscale.com/admin/machines"; }
 
 # ----- spawning new terminal surfaces ----------------------------------------
 # Opening a session launches a new terminal tab/window that execs straight into
@@ -2407,6 +2429,7 @@ case "${1:-}" in
   __settings    ) printf 'autostart=%s\nmouse=%s\n' "$(autostart_state)" "$(mouse_state)" ;;
   __firstrun    ) first_run_setup ;;
   __console     ) open_console ;;
+  __openurl     ) shift; open_url "${1:-}" ;;
   __awaketoggle ) shift; toggle_awake "${1:-}" "${2:-}" >/dev/null 2>&1 ;;
   -h|--help|"" ) usage ;;
   *             ) usage; exit 1 ;;

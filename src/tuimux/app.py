@@ -94,6 +94,7 @@ class Tuimux(
         Binding("q", "quit", "quit"),
         Binding("n", "rename", show=False),
         Binding("d", "detach", show=False),
+        Binding("l", "links", show=False),
         Binding("x", "close", show=False),
         Binding("o", "orgview", show=False),
         Binding("r", "reload", show=False),

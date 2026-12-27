@@ -82,9 +82,25 @@ def test_session_menu_options():
     opts = session_actions._session_options
     assert [i for _, i in opts({"action": "new"})] == ["open", "window", "rename"]
     closed = [i for _, i in opts({"action": "attach", "open": False})]
-    assert closed == ["open", "window", "rename", "close"]
+    assert closed == ["open", "window", "rename", "links", "close"]
     shown = [i for _, i in opts({"action": "attach", "open": True})]
-    assert shown == ["open", "window", "rename", "detach", "fit", "close"]
+    assert shown == ["open", "window", "rename", "links", "detach", "fit", "close"]
+
+
+def test_links_opens_a_lone_url_and_offers_several(monkeypatch):
+    a = app.Tuimux()
+    opened, picked = [], []
+    a._open_url = opened.append
+    a.call_from_thread = lambda fn, *args, **kw: fn(*args, **kw)
+    a._pick_link = lambda session, urls: picked.append(urls)
+    a.notify = lambda *args, **kw: None
+    reads = iter(["see https://a.org", "https://a.org and https://b.org", "nothing"])
+    monkeypatch.setattr(session_actions, "host_read", lambda *args: next(reads))
+    find = session_actions.SessionActions._find_links.__wrapped__
+    for _ in range(3):
+        find(a, "box", "u", "s")
+    assert opened == ["https://a.org"]
+    assert picked == [["https://b.org", "https://a.org"]]
 
 
 def test_v_cycles_the_bottom_panel_and_remembers_it(monkeypatch):
